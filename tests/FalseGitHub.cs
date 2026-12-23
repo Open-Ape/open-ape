@@ -60,6 +60,9 @@ sealed class FalseGitHub : IDisposable
 
     public string Repository { get; init; } = TinyDisc.Game.Repository;
 
+    /// <summary>The newest version of the launcher itself, or nothing.</summary>
+    public string? Launcher { get; set; }
+
     /// <summary>In place of the list of releases.</summary>
     public Func<Question, Answer>? List { get; set; }
 
@@ -129,6 +132,8 @@ sealed class FalseGitHub : IDisposable
         {
             // GitHub turns away whoever does not say what it is.
             if (!question.Head.ContainsKey("User-Agent")) return Answer.Text("Request forbidden", 403);
+            if (Launcher is not null && question.Path == "/repos/Open-Ape/open-ape/releases?per_page=50")
+                return Answer.Text($$"""[{"tag_name":"v{{Launcher}}","draft":false,"prerelease":true,"assets":[{"name":"open-ape-{{Launcher}}-windows-x64.zip","size":1,"state":"uploaded","browser_download_url":"{{Address}}"}]}]""");
             return List?.Invoke(question) ?? (question.Path == $"/repos/{Repository}/releases?per_page=50" ? Answer.Text(JsonSerializer.Serialize(releases)) : Answer.Text("{\"message\":\"Not Found\"}", 404));
         }
         return Files.TryGetValue(question.Path, out var file) ? file(question) : Answer.Text("Not Found", 404);

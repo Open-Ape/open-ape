@@ -56,22 +56,29 @@ sealed class GitHub
 
     static readonly JsonSerializerOptions Json = new() { PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 
-    /// <summary>The newest version whose manifest this launcher understands.</summary>
+    // All versions of a project, the highest number first. Releases with other names are none.
+    async Task<(Release Release, PortVersion Version)[]> VersionsAsync(string repository, CancellationToken cancel)
+    {
+        var answer = await ReadAsync(new Uri(questions, $"repos/{repository}/releases?per_page=50"), 16 << 20, cancel);
+        try
+        {
+            return [.. JsonSerializer.Deserialize<Release[]>(answer.Span, Json)!.Where(r => r is { Draft: false })
+                .Select(r => (r, PortVersion.From(r.TagName.TrimStart('v'))!)).Where(r => r.Item2 is not null).OrderByDescending(r => r.Item2)];
+        }
+        catch (JsonException e) { throw NotGitHub(e); }
+    }
+
+    /// <summary>The number of the newest version of a program for Windows, or nothing.</summary>
+    public async Task<PortVersion?> NewestNumberAsync(string repository, CancellationToken cancel) =>
+        (await VersionsAsync(repository, cancel)).FirstOrDefault(r => r.Release.Assets.Any(a => a.Name.EndsWith("-windows-x64.zip"))).Version;
+
+    /// <summary>The newest version of a port whose manifest this launcher understands.</summary>
     public async Task<Offer> NewestAsync(string repository, CancellationToken cancel)
     {
         string port = repository.Split('/')[^1];
-        var answer = await ReadAsync(new Uri(questions, $"repos/{repository}/releases?per_page=50"), 16 << 20, cancel);
-        Release[] releases;
-        try { releases = JsonSerializer.Deserialize<Release[]>(answer.Span, Json) ?? []; }
-        catch (JsonException e)
-        {
-            throw new Trouble("This answer did not come from GitHub.", "Does this network want you to sign in first? Open any page in the browser, then try again.", e);
-        }
-
         PortVersion? tooNew = null;
         Trouble? damaged = null;
-        foreach (var (release, version) in releases.Where(r => r is { Draft: false })
-            .Select(r => (Release: r, Version: PortVersion.From(r.TagName.TrimStart('v')))).Where(r => r.Version is not null).OrderByDescending(r => r.Version))
+        foreach (var (release, version) in await VersionsAsync(repository, cancel))
         {
             // A version can be there for other systems only.
             if (release.Assets.FirstOrDefault(a => a.Name == $"{port}-{version}-windows-x64.json") is not Asset list) continue;
@@ -80,7 +87,7 @@ sealed class GitHub
             {
                 var manifest = Manifest.Read(json, port);
                 var archive = release.Assets.FirstOrDefault(a => a.Name == manifest.Archive?.Name && a.Size == manifest.Archive.Size && a.State == "uploaded");
-                if (archive is null || manifest.Version != version!.ToString())
+                if (archive is null || manifest.Version != version.ToString())
                     throw new Trouble($"Version {version} is not complete on GitHub.", "Try again in a few minutes. Perhaps it is just being put there.");
                 return new Offer(manifest, archive.BrowserDownloadUrl, release.Prerelease || manifest.IsEarly, tooNew);
             }
@@ -150,7 +157,7 @@ sealed class GitHub
             File.Delete(file);
             throw new Broken(Lost(null));
         }
-        if (answer.Content.Headers.ContentLength is long promised && promised != size - (goesOn ? have : 0)) throw NotTheFile();
+        if (answer.Content.Headers.ContentLength is long promised && promised != size - (goesOn ? have : 0)) throw NotGitHub(null);
 
         using var into = new FileStream(file, goesOn ? FileMode.Append : FileMode.Create, FileAccess.Write, FileShare.Read);
         progress.Done = into.Position;
@@ -228,6 +235,10 @@ sealed class GitHub
             throw code >= 500 ? new Broken(trouble) : trouble;
         }
     }
+
+    // Hotels and trains answer everything with a page of their own until somebody has signed in.
+    static Trouble NotGitHub(Exception? e) => new("This answer did not come from GitHub.",
+        "Does this network want you to sign in first? Open any page in the browser, then try again.", e);
 
     static Trouble NoConnection(Exception e) => (e as HttpRequestException)?.HttpRequestError == HttpRequestError.SecureConnectionError
         ? new("There is no secure connection to GitHub.", "Is the date of this PC right? If so, something in your network gets in between.", e)

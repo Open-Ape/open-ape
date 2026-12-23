@@ -31,13 +31,14 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 - **The disc** has to be the American version for now. The European and the Japanese one come later.
 - **You need your own copy of the game.** No game file is part of this project, and none may be added to it.
 - **The PC** needs Windows 10 or 11 (64 bit) and a graphics card with Direct3D 11. Nothing has to be installed.
-- **Windows may say that it does not know this program,** because it is not signed: *More info*, then *Run anyway*.
+- **Windows may say that it does not know this program,** because it is not signed: *More info*, then *Run anyway*. Where
+  *Smart App Control* of Windows 11 is on, programs without a signature do not run at all.
 
 ## The first version will be a test version
 
 The game can stop in the middle of a level. What was tried by a person, what only by a script, and what nobody has tried yet is
 [written down openly](https://github.com/Open-Ape/ae3-port#state), and the launcher shows this list for the version that you have
-under *What has been tested*. If the game stops, the launcher opens the folder with its log; tell us about it on
+under *What has been tested*. If the game stops, a button opens the folder with its log; tell us about it on
 [Discord](https://discord.gg/NeUzz78wzC) or in the [issues of the port](https://github.com/Open-Ape/ae3-port/issues).
 
 The launcher itself was tried on one PC with Windows 11. Not tried yet: Windows 10, and Windows on a processor from ARM.

@@ -254,15 +254,22 @@ public sealed class GitHubTests
     public async Task WrongFileIsDeleted()
     {
         const string what = "What has arrived is not the file that was published.", advice = "It has been deleted. Try again later.";
+        const string other = "This answer did not come from GitHub.", otherAdvice = "Does this network want you to sign in first? Open any page in the browser, then try again.";
         var port = new TinyPort("0.1.0");
         server.Publish(port);
         var offer = await Newest();
         byte[] changed = [.. port.Archive[..^1], (byte)(port.Archive[^1] + 1)];
-        foreach (var content in new[] { changed, port.Archive[..^1], [.. port.Archive, 0], Encoding.ASCII.GetBytes("<html>Please sign in</html>") })
+        server.Files[FalseGitHub.StorageOf(port)] = question => Answer.File(changed, question);
+        await Fails(() => Client.LoadAsync(offer, Target, new(), CancellationToken.None), what, advice);
+        Assert.IsFalse(File.Exists(Target));
+
+        // What is there already stays when a hotel answers with a page of its own.
+        File.WriteAllBytes(Target, port.Archive[..5000]);
+        foreach (var content in new[] { port.Archive[..^1], [.. port.Archive, 0], Encoding.ASCII.GetBytes("<html>Please sign in</html>") })
         {
-            server.Files[FalseGitHub.StorageOf(port)] = question => Answer.File(content, question);
-            await Fails(() => Client.LoadAsync(offer, Target, new(), CancellationToken.None), what, advice);
-            Assert.IsFalse(File.Exists(Target) && new FileInfo(Target).Length > 0);
+            server.Files[FalseGitHub.StorageOf(port)] = _ => new(200, content);
+            await Fails(() => Client.LoadAsync(offer, Target, new(), CancellationToken.None), other, otherAdvice);
+            Assert.AreEqual(5000, new FileInfo(Target).Length);
         }
     }
 

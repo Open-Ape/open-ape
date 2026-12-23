@@ -116,7 +116,7 @@ public sealed class WholeWayTests
             hand.Press("Play");
             StringAssert.Contains((await Started())[0], @"\0.2.0\");
             End(3);
-            await hand.Sees("The game has stopped by itself. The log says what happened.");
+            await hand.Sees("The game has stopped by itself. Press Play again: it may offer to go on from there.");
             Assert.IsTrue(hand.Button("Open the log").Enabled);
             Assert.IsTrue(hand.Button("Play").Enabled);
             hand.Press("Back to 0.1.0");
@@ -199,7 +199,13 @@ public sealed class WholeWayTests
         server.Publish(new TinyPort("0.1.0"));
         var settings = new Settings(Path.Combine(home, "launcher.json"));
         settings.SetAsks(TinyDisc.Game, false);
-        InWindow(async hand => { await Task.Delay(500); Assert.IsEmpty(server.Questions); hand.Press("Get Example"); await hand.Sees("To play, choose a complete American version."); });
+        InWindow(async hand =>
+        {
+            await Task.Delay(500);
+            Assert.IsEmpty(server.Questions);
+            hand.Press("Get Example");
+            await hand.Sees("To play, choose a complete American version.");
+        });
     }
 
     [TestMethod]
@@ -295,6 +301,36 @@ public sealed class WholeWayTests
             await hand.Sees("Ready to play.");
         }, DiscPath);
         Assert.AreEqual("[sound]\nvolume = 11\n", File.ReadAllText(Path.Combine(player, TinyPort.SettingsName)));
+    }
+
+    [TestMethod]
+    public void NewerLauncherIsNamed()
+    {
+        var own = PortVersion.From(typeof(MainWindow).Assembly.GetName().Version!.ToString(3))!;
+        server.Launcher = $"{own}";
+        InWindow(async hand => { await hand.Sees($"Version {own}"); await Task.Delay(500); hand.DoesNotSee(" is out"); });
+        server.Launcher = $"{own.Major}.{own.Minor + 1}.0";
+        InWindow(async hand => await hand.Sees($"Version {own}", $"Open-Ape {server.Launcher} is out"));
+    }
+
+    [TestMethod]
+    public void VersionThatRunsIsNotReplaced()
+    {
+        var port = new TinyPort("0.1.0");
+        var archive = Path.Combine(home, port.ArchiveName);
+        File.WriteAllBytes(archive, port.Archive);
+        InWindow(async hand =>
+        {
+            hand.Card.Install(archive);
+            await hand.Sees("Ready to play.");
+            hand.Press("Play");
+            await Started();
+            hand.Card.Install(archive);
+            await hand.Sees("Version 0.1.0 is running. Close the game, then try again.");
+            Assert.IsFalse(hand.Button("Is running").Enabled);
+            End(0);
+            await hand.Sees("Play");
+        }, DiscPath);
     }
 
     [TestMethod]

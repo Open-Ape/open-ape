@@ -6,7 +6,7 @@ namespace OpenApe;
 /// <summary>How a game has ended.</summary>
 enum End { Normal, NotStarted, Stopped }
 
-/// <summary>A running game, and which version of the port it is. Another one can be put in place meanwhile.</summary>
+/// <summary>A running game, and which version of the port it is. Another one can be put in place while it runs.</summary>
 sealed record RunningGame(Process Process, string Version);
 
 /// <summary>The port of a game on this PC: gets it, starts it, and knows where the player's things are. Knows nothing of windows.</summary>
@@ -53,6 +53,7 @@ sealed class Port
         progress.Step = Step.Asking;
         if (Newest is null || DateTime.UtcNow - asked > TimeSpan.FromMinutes(10)) await AskAsync(cancel);
         var offer = Newest!;
+        MayReplace(offer.Manifest.Version);
         using (Versions.Lock())
         {
             Versions.CheckSpace(offer.Manifest.Archive!.Size + offer.Manifest.UnpackedSize);
@@ -60,7 +61,7 @@ sealed class Port
             try
             {
                 file = Versions.FileFor(offer.Manifest.Archive);
-                await github.LoadAsync(offer, file, progress, cancel);
+                await Task.Run(() => github.LoadAsync(offer, file, progress, cancel), cancel);
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Versions.Folder); }
             await Task.Run(() => Versions.Install(file, offer.Manifest, offer.IsTest, progress, cancel), cancel);
@@ -71,8 +72,16 @@ sealed class Port
     public Task InstallAsync(string archive, Progress progress, CancellationToken cancel) => Task.Run(() =>
     {
         progress.Step = Step.Unpacking;
+        MayReplace(PortFolder.ManifestIn(archive, game.Port).Version);
         using (Versions.Lock()) Versions.Install(archive, null, isTest: false, progress, cancel);
     }, cancel);
+
+    void MayReplace(string version)
+    {
+        if (FindRunning() is not RunningGame running) return;
+        running.Process.Dispose();
+        if (running.Version == version) throw new Trouble($"Version {version} is running.", "Close the game, then try again.");
+    }
 
     /// <summary>Removes what an interrupted start has left.</summary>
     public void CleanUp() => Locked(Versions.CleanUp);
@@ -83,7 +92,7 @@ sealed class Port
     {
         if (!Directory.Exists(Versions.Folder)) return;
         try { using (Versions.Lock()) action(); }
-        catch (Trouble) { }  // another window is at it, or Windows does not allow it: next time
+        catch (Exception e) when (e is Trouble or IOException or UnauthorizedAccessException) { }  // another window is at it, or Windows does not let us: next time
     }
 
     public ProcessStartInfo StartOf(DiscImage image) =>
@@ -134,9 +143,10 @@ sealed class Port
     {
         await running.Process.WaitForExitAsync();
         int code = running.Process.ExitCode;
+        var time = running.Process.ExitTime - running.Process.StartTime;
         running.Process.Dispose();
         if (code == 0) Locked(() => Versions.HasRun(running.Version));
-        return code switch { 0 => End.Normal, 1 => End.NotStarted, _ => End.Stopped };
+        return code == 0 ? End.Normal : code == 1 && time < TimeSpan.FromMinutes(1) ? End.NotStarted : End.Stopped;
     }
 
     /// <summary>The folder of the last start, with its log. Their names are dates, so the last one is the newest.</summary>

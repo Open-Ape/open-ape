@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace OpenApe;
 
 /// <summary>The only window: what this is on the left, one card per game on the right. A page can take the place of both.</summary>
@@ -30,8 +32,16 @@ sealed class MainWindow : Form
         };
         var title = new Label { Text = "Open-Ape", AutoSize = true, Font = Heading(2), Margin = new Padding(0, 8, 0, 4) };
         var purpose = new Label { Text = "The launcher for PC ports of Ape Escape games", AutoSize = true, MaximumSize = new Size(180, 0), Margin = new Padding(3, 0, 0, 0) };
+        var number = PortVersion.From(typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion.Split('+')[0]);
+        var version = new Label { Text = $"Version {number}", AutoSize = true, Margin = new Padding(3, 8, 0, 0) };
+        var newer = TextLink.ToPage("", NewerFormat.Launcher);
         var discord = TextLink.ToPage("Join us on &Discord", "https://discord.gg/NeUzz78wzC");
-        (discord.Anchor, discord.Margin) = (AnchorStyles.Left | AnchorStyles.Bottom, new Padding(3, 16, 0, 0));
+        (newer.Visible, newer.Margin, discord.Margin) = (false, new Padding(3, 8, 0, 0), new Padding(3, 8, 0, 0));
+        var links = new FlowLayoutPanel
+        {
+            FlowDirection = FlowDirection.TopDown, AutoSize = true, Anchor = AnchorStyles.Left | AnchorStyles.Bottom, Margin = Padding.Empty, AccessibleName = "About Open-Ape",
+        };
+        links.Controls.AddRange(newer, discord);
 
         var list = Table();
         list.Dock = DockStyle.Fill;
@@ -45,14 +55,15 @@ sealed class MainWindow : Form
         start.Padding = new Padding(18, 24, 24, 24);
         start.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         start.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 504));
-        for (int row = 0; row < 3; row++) start.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        for (int row = 0; row < 4; row++) start.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         start.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         start.Controls.Add(logo, 0, 0);
         start.Controls.Add(title, 0, 1);
         start.Controls.Add(purpose, 0, 2);
-        start.Controls.Add(list, 1, 0);  // before the link, because this is also the order of the Tab key
-        start.Controls.Add(discord, 0, 3);
-        start.SetRowSpan(list, 4);
+        start.Controls.Add(version, 0, 3);
+        start.Controls.Add(list, 1, 0);  // before the links, because this is also the order of the Tab key
+        start.Controls.Add(links, 0, 4);
+        start.SetRowSpan(list, 5);
         Controls.Add(start);
         foreach (var card in cards)
         {
@@ -85,7 +96,18 @@ sealed class MainWindow : Form
                 if (settings.PathFor(card.Game) is string path) Open(path, card, [card.Game]);
             if (firstFile is not null) Open(firstFile, cards[0], games);
             foreach (var card in cards) card.Begin();
+            if (cards.Any(card => settings.AsksFor(card.Game))) LookForNewer();
         };
+
+        async void LookForNewer()
+        {
+            try
+            {
+                if (await github.NewestNumberAsync("Open-Ape/open-ape", CancellationToken.None) is not PortVersion newest || newest.CompareTo(number) <= 0) return;
+                (newer.Text, newer.Visible) = ($"Open-Ape {newest} is out", true);
+            }
+            catch (Trouble) { }  // nobody needs that in order to play
+        }
     }
 
     // Shows a file on the card of its game, or else on the card it was given to.

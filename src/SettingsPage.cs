@@ -20,6 +20,7 @@ sealed class SettingsPage : Page
         Tick(left, "&Full screen", "picture", "full_screen");
         Choice("&Window size", "picture", "width", Sizes);
         Choice("&Detail", "picture", "scale", Details);
+        Choice("Graphics card", "picture", "card", Cards);
         Tick(left, "S&how the speed in the title", "picture", "show_speed");
         Heading(left, "Sound");
         Volume();
@@ -134,13 +135,13 @@ sealed class SettingsPage : Page
         var label = new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
         var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(3, 3, 24, 3), AccessibleName = text.Replace("&", "") };
         box.SelectedIndexChanged += (_, _) => { if (!isShowing) ((Option)box.SelectedItem!).Choose(); };
-        OnlyIfThere(section, name, label, box);
         showAll.Add(() =>
         {
             var (all, now) = options();
             box.Items.Clear();
             box.Items.AddRange([.. all]);
             box.SelectedIndex = now;
+            label.Visible = box.Visible = all.Count > 1 && port.PlayerSettings.Has(section, name);
         });
         left.Controls.Add(label, 0, left.RowCount);
         left.Controls.Add(box, 1, left.RowCount++);
@@ -170,6 +171,15 @@ sealed class SettingsPage : Page
         string now = port.PlayerSettings.Get("picture", "scale", v => values.Contains(v.ToLowerInvariant()))?.ToLowerInvariant() ?? "auto";
         return ([.. values.Select(v => new Option(v switch { "auto" => "Automatic", "1" => "As on the console", _ => $"{v} times as fine" },
             () => Set("picture", "scale", v)))], Math.Max(0, values.IndexOf(now)));
+    }
+
+    // Only a PC with more than one has a choice.
+    (List<Option>, int) Cards()
+    {
+        string now = port.PlayerSettings.Get("picture", "card") ?? "";
+        var names = GraphicsCard.Names();
+        var values = new[] { "" }.Concat(names.Length > 1 ? names : []).Append(now).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        return ([.. values.Select(v => new Option(v == "" ? "The fastest" : v, () => Set("picture", "card", v)))], values.FindIndex(v => v.Equals(now, StringComparison.OrdinalIgnoreCase)));
     }
 
     void Volume()

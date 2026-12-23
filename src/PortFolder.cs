@@ -31,9 +31,14 @@ sealed class PortFolder
         Before = Current is null || use!.Before == use.Version ? null : ManifestOf(use.Before);
         IsTest = use?.IsTest == true || Current?.IsEarly == true;
         // Without that file: the newest version that is there.
-        if (Current is null && Directory.Exists(folder))
-            Current = Directory.GetDirectories(folder).Select(f => PortVersion.From(Path.GetFileName(f))).Where(v => v is not null).OrderDescending()
-                .Select(v => ManifestOf(v!.ToString())).FirstOrDefault(m => m is not null);
+        Current ??= Folders().Select(PortVersion.From).Where(v => v is not null).OrderDescending().Select(v => ManifestOf(v!.ToString())).FirstOrDefault(m => m is not null);
+    }
+
+    // The names of all folders in here.
+    string[] Folders()
+    {
+        try { return [.. Directory.GetDirectories(Folder).Select(f => Path.GetFileName(f)!)]; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     public string Folder { get; }
@@ -177,12 +182,11 @@ sealed class PortFolder
     /// <summary>Removes what nobody needs any more. What Windows does not let go of stays until the next time.</summary>
     public void CleanUp()
     {
-        if (!Directory.Exists(Folder)) return;
         DeleteFolder(NewFolder);
         DeleteFolder(OldFolder);
-        foreach (var folder in Directory.GetDirectories(Folder))
+        foreach (var version in Folders())
         {
-            var version = Path.GetFileName(folder);
+            var folder = Path.Combine(Folder, version);
             if (version == Current?.Version || version == Before?.Version || ManifestOf(version) is not Manifest manifest) continue;
             // Somebody who has started the program by hand has saved in there. Such a folder is left alone.
             var known = manifest.Files.Select(f => Path.GetFullPath(f.Path, folder)).Append(Path.Combine(folder, Manifest.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase);

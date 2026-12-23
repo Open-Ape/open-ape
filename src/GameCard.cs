@@ -204,7 +204,7 @@ sealed class GameCard : Card
         else if (trouble is not null) state.Say($"{trouble.Message} {trouble.Advice}", trouble.Page is null ? null : "&Open the page", () => TextLink.Open(trouble.Page!));
         else if (isRunning) state.Say("The game is running. It goes on when you close this window.");
         else if (missing is not null) state.Say($"{Port.IsMissing(missing).Message} {Port.IsMissing(missing).Advice}", "Get it &again", Get);
-        else if (ended == End.Stopped) state.Say("The game has stopped by itself. The log says what happened.", "Open the &log", OpenLog);
+        else if (ended == End.Stopped) state.Say("The game has stopped by itself. Press Play again: it may offer to go on from there.", "Open the &log", OpenLog);
         else if (ended == End.NotStarted) state.Say("The game did not start. Its message said why.", "Open the &log", OpenLog);
         else if (wasStopped) state.Say("Stopped. What has arrived is kept for the next try.");
         else if (current is null) state.Say(isAsking || Port.Newest is not null ? "The port is not on this PC yet." : "");
@@ -238,7 +238,7 @@ sealed class GameCard : Card
         }, "Canc&el", stop!.Cancel);
         long all = job.All, done = Math.Min(job.Done, all);
         loading.Value = all == 0 ? 0 : (int)(done * 100 / all);
-        amount.Text = all == 0 ? "" : $"{done / 1048576.0:0.0} of {Trouble.Size(all)}";
+        amount.Text = all == 0 ? "" : FormattableString.Invariant($"{done / 1048576.0:0.0} of {Trouble.Size(all)}");
     }
 
     void Get() => Work(Port.GetAsync);

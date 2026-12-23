@@ -32,7 +32,7 @@ sealed class KeysPage : Page
                 var (setting, meaning) = Columns[column][row];
                 var button = new KeyButton(setting, meaning) { TabIndex = buttons.Count };
                 button.Asks += () => Message.Text = $"Press the key for {meaning}. Esc leaves it as it is, Delete takes it away.";
-                button.LeftAlone += () => Message.Text = "";
+                button.LeftAlone += () => Message.Text = "It stays as it was.";
                 button.Unknown += () => Message.Text = "The port does not know this key. Press another one, or Esc.";
                 button.Pressed += key => Give(button, key);
                 buttons.Add(button);
@@ -55,6 +55,7 @@ sealed class KeysPage : Page
     public override void Appear()
     {
         base.Appear();
+        Message.Text = "Choose a button, then press the key for it.";
         Try(() => { foreach (var button in buttons) button.Keys = port.PlayerSettings.Get("keys", button.Setting) ?? ""; });
     }
 
