@@ -37,13 +37,15 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 
 ## This is a test version
 
-The game can stop in the middle of a level. It has been played by one person, on one PC with a fast graphics card, so nobody knows
-yet how it runs on yours. What was tried by a person, what only by a script, and what nobody has tried yet is
+The game can stop in the middle of a level. Two people have played it so far. One of them played the first download for almost two
+hours in one go, through 17 of the 21 stages and four of the eight boss fights, without a stop. But that was on a PC with a fast
+graphics card, so nobody knows yet how it runs on yours. What was tried by a person, what only by a script, and what nobody has tried yet is
 [written down openly](https://github.com/Open-Ape/ae3-port#state), and the launcher shows this list for the version that you have
 under *What has been tested*. If the game stops, a button opens the folder with its log; tell us about it on
 [Discord](https://discord.gg/NeUzz78wzC) or in the [issues of the port](https://github.com/Open-Ape/ae3-port/issues).
 
-The launcher itself was tried on one PC with Windows 11. Not tried yet: Windows 10, and Windows on a processor from ARM.
+On one PC with Windows 11 we know that the launcher itself works: it got the port and started it. Not tried yet: Windows 10, and
+Windows on a processor from ARM.
 
 ## Games
 
