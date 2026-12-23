@@ -1,0 +1,54 @@
+[
+  {
+    "name": "Ape Escape 3",
+    "page": "https://github.com/Open-Ape/ae3-port#state",
+    "program": "ae3-port/ae3-port.exe",
+    "discs": [
+      {
+        "name": "American version",
+        "runs": "now",
+        "boot": "SCUS_975.01",
+        "size": 2174091264,
+        "md5": "fb6e2c0236897b061835630264fadbd0",
+        "programSha1": "475f5225b1be4890e114063ece0578baa3dce89d"
+      },
+      {
+        "name": "European version",
+        "runs": "later",
+        "boot": "SCES_536.42",
+        "size": 3947397120,
+        "md5": "4f1d25ad84a810944a863829d11ea312",
+        "programSha1": "1820c036efc563dc05a69f142f99cbfa2a44d54d"
+      },
+      {
+        "name": "Japanese version",
+        "runs": "later",
+        "boot": "SCPS_150.96",
+        "size": 2221244416,
+        "md5": "e33fa7616bd4de4454758d96f739cf27",
+        "programSha1": "07a3711c8a7785b663c6094ffe32371ee659410e"
+      },
+      {
+        "name": "European beta",
+        "runs": "never",
+        "boot": "SCES_536.42",
+        "size": 3947397120,
+        "md5": "f84be6db3ac27922ec32d4bf9c366ac8"
+      },
+      {
+        "name": "American demo",
+        "runs": "never",
+        "boot": "SCUS_975.48",
+        "size": 1252229120,
+        "md5": "466b945d60765c761774fff5fd861734"
+      },
+      {
+        "name": "Japanese demo",
+        "runs": "never",
+        "boot": "PCPX_966.57",
+        "size": 1250951168,
+        "md5": "95fa95031702f56d76a32b0419e0b902"
+      }
+    ]
+  }
+]

@@ -1,0 +1,24 @@
+bin/
+obj/
+/publish/
+*.user
+.vs/
+.vscode/
+
+# Never commit anything from a disc or a console
+*.iso
+*.ISO
+*.bin
+*.cue
+*.chd
+*.elf
+*.rom0
+*.rom1
+*.ps2
+*.psu
+SCUS_*
+SCES_*
+SCPS_*
+SLUS_*
+SLES_*
+SLPS_*
