@@ -17,7 +17,7 @@ sealed class GameCard : TableLayoutPanel
     readonly ToolTip fullPath = new();
     readonly System.Windows.Forms.Timer clock = new() { Interval = 100 };
     CancellationTokenSource check = new();
-    DiscImage? image;
+    DiscImage? image, before;
     int percent;
     bool running;
 
@@ -88,22 +88,29 @@ sealed class GameCard : TableLayoutPanel
     }
 
     /// <summary>Shows the image, and checks the whole file if nobody has done that before.</summary>
-    public async void Take(DiscImage given)
+    public async void Take(DiscImage? given)
     {
         check.Cancel();
         check = new CancellationTokenSource();
         var cancel = check.Token;
-        if (given.State == DiscState.Recognised && settings.Md5Of(given) is string md5) given = given.Judge(md5);
+        if (given?.State == DiscState.Recognised && settings.Md5Of(given) is string md5) given = given.Judge(md5);
         Present(given);
-        if (given.State != DiscState.Recognised) return;
+        if (given?.State != DiscState.Recognised) return;
 
         var result = await Task.Run(() => given.Check(value => percent = value, cancel));
         if (!cancel.IsCancellationRequested) Present(result);
     }
 
+    /// <summary>The file that is being read belongs to another card: shows again what was here before.</summary>
+    public void GiveBack(DiscImage reading)
+    {
+        if (image == reading) Take(before);
+    }
+
     void Present(DiscImage? shown)
     {
         image = shown;
+        if (image?.State != DiscState.Reading) before = image;
         if (image?.Game == Game) settings.Remember(Game, image);
         fileName.Visible = image is not null;
         fileName.Text = Path.GetFileName(image?.FilePath);
@@ -122,11 +129,10 @@ sealed class GameCard : TableLayoutPanel
     {
         string first = game.First.Name;
         string? name = image?.Disc?.Name;
-        string chooseThis = $"Choose the image of your {game.Name} disc.";
+        string chooseThis = $"Choose the .iso file made from your own {game.Name} disc.";
         return image?.State switch
         {
-            null => ($"Choose the image of your own {game.Name} disc.",
-                "It has to be a plain .iso file. You can also drop it on this window."),
+            null => (chooseThis, "You can also drop it on this window."),
             DiscState.Reading => ("The disc image is being read.", "This takes a moment if the drive was asleep."),
             DiscState.Missing => ("This file cannot be found.", "Connect the drive it was on, or choose the image again."),
             DiscState.InUse => ("Another program is using this file.", "Close that program, then choose the image again."),
@@ -135,14 +141,13 @@ sealed class GameCard : TableLayoutPanel
                 "Unpack or convert it, then choose the .iso file."),
             DiscState.NotADisc => ("This is not a disc image.", chooseThis),
             DiscState.NoGame => ("There is no PlayStation 2 game in this disc image.", chooseThis),
-            DiscState.OtherGame when image.Serial is null => ("This is another PlayStation 2 game.", chooseThis),
-            DiscState.OtherGame => ($"This is another PlayStation 2 game ({image.Serial}).", chooseThis),
+            DiscState.OtherGame when image.Serial is null => ("This is another game or an unknown version.", chooseThis),
+            DiscState.OtherGame => ($"This is another game or an unknown version ({image.Serial}).", chooseThis),
             DiscState.NotForPlay => ($"This is the {name}, not the game from the shops.", $"Choose an image of the {first}."),
             DiscState.Damaged => ($"This is the {name}, but it is damaged or changed.",
                 "Copy the file again, or make a new image from your disc."),
-            DiscState.Recognised when image.Disc!.ProgramSha1 is null => ("It is not certain yet which version this is.",
-                "The whole file is being checked. This is done only once."),
-            DiscState.Recognised => ($"This is the {name}.", "The whole file is being checked for damage. This is done only once."),
+            DiscState.Recognised => (image.Disc!.ProgramSha1 is null ? "It is not certain yet which version this is." : $"This is the {name}.",
+                "The whole file is being checked. A good copy needs this only once."),
             DiscState.Complete when image.Disc!.Runs == Runs.Now => ($"This is the {name}, and the copy is complete.",
                 "The port is made for this version first."),
             _ => ($"This is the {name}, and the copy is complete.", $"The port is made for the {first} first. This one comes later."),

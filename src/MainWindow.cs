@@ -1,5 +1,3 @@
-using System.Drawing.Drawing2D;
-
 namespace OpenApe;
 
 /// <summary>The only window: what this is on the left, one card per game on the right.</summary>
@@ -22,7 +20,7 @@ sealed class MainWindow : Form
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         AllowDrop = true;
 
-        var logo = new Logo
+        var logo = new PictureBox
         {
             Image = Image.FromStream(Resource("logo.png")), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(168, 168),
             Margin = new Padding(6, 0, 0, 0), AccessibleName = "Open-Ape logo", AccessibleRole = AccessibleRole.Graphic,
@@ -37,7 +35,7 @@ sealed class MainWindow : Form
         var list = Table();
         list.Dock = DockStyle.Fill;
         list.Margin = new Padding(24, 0, 0, 0);
-        list.AccessibleName = "Games";
+        list.AccessibleName = "Games";  // a panel without a name is called after the label before it
         list.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         cards = [.. games.Select(game => new GameCard(game, settings) { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 16) })];
         cards[^1].Margin = Padding.Empty;
@@ -81,10 +79,13 @@ sealed class MainWindow : Form
     async void Open(string path, GameCard given, Game[] among)
     {
         int turn = ++turns;
-        Cursor = Cursors.AppStarting;  // a sleeping hard disk needs seconds to answer
-        var image = await Task.Run(() => DiscImage.Read(path, among));
-        Cursor = Cursors.Default;
+        var reading = Task.Run(() => DiscImage.Read(path, among));
+        // A sleeping hard disk or another computer needs seconds to answer. The card says so meanwhile.
+        var waiting = new DiscImage(path, DiscState.Reading);
+        if (await Task.WhenAny(reading, Task.Delay(500)) != reading && turn > given.Turn) given.Take(waiting);
+        var image = await reading;
         var card = cards.FirstOrDefault(c => c.Game == image.Game) ?? given;
+        if (card != given) given.GiveBack(waiting);
         if (turn < card.Turn) return;  // a file that was chosen later has answered first
         card.Turn = turn;
         card.Take(image);
@@ -102,13 +103,4 @@ sealed class MainWindow : Form
     static TableLayoutPanel Table() => new() { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
 
     static Stream Resource(string name) => typeof(MainWindow).Assembly.GetManifestResourceStream(name)!;
-
-    sealed class Logo : PictureBox
-    {
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            e.Graphics.InterpolationMode = InterpolationMode.HighQualityBicubic;  // smooth lines when it is made smaller
-            base.OnPaint(e);
-        }
-    }
 }

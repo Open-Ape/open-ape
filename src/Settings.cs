@@ -34,14 +34,15 @@ sealed class Settings
 
     public string? PathFor(Game game) => choices.GetValueOrDefault(game.Name)?.Path;
 
-    /// <summary>The sum of an earlier full check, if the file has not changed since.</summary>
+    /// <summary>The sum of an earlier full check, if the copy was complete and the file has not changed since.</summary>
     public string? Md5Of(DiscImage image) =>
         choices.Values.FirstOrDefault(c => c is not null
             && (c.Path, c.Size, c.Changed) == (image.FilePath, image.Size, image.Changed))?.Md5;
 
     public void Remember(Game game, DiscImage image)
     {
-        choices[game.Name] = new Choice(image.FilePath, image.Size, image.Changed, image.Md5);
+        // A bad copy is checked again next time: a better one put in its place has the same size and often the same time stamp.
+        choices[game.Name] = new Choice(image.FilePath, image.Size, image.Changed, image.State == DiscState.Complete ? image.Md5 : null);
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);

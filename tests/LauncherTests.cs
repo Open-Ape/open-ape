@@ -68,6 +68,12 @@ public sealed class LauncherTests
     }
 
     [TestMethod]
+    [DataRow("SCKA-20062", "This is another game or an unknown version (SCKA-20062).")]
+    [DataRow(null, "This is another game or an unknown version.")]
+    public void UnknownVersionIsNotCalledAnotherGame(string? serial, string expected) =>
+        Assert.AreEqual(expected, GameCard.Describe(TinyDisc.Game, Image(DiscState.OtherGame) with { Serial = serial }).Answer);
+
+    [TestMethod]
     public void PlayPassesTheDiscToTheProgramNextToTheLauncher()
     {
         var start = GameCard.StartOf(TinyDisc.Game, Image(DiscState.Complete));
@@ -89,6 +95,35 @@ public sealed class LauncherTests
         Assert.IsNull(settings.Md5Of(image with { Size = 6 }));
         Assert.IsNull(settings.Md5Of(image with { Changed = image.Changed.AddTicks(1) }));
         Assert.IsNull(settings.Md5Of(image with { FilePath = @"C:\Games\Another.iso" }));
+    }
+
+    [TestMethod]
+    public void BetterCopyInThePlaceOfABadOneIsCheckedAgain()
+    {
+        var path = Path.Combine(folder, "disc.iso");
+        var settings = new Settings(SettingsFile);
+        DiscImage Copy(byte[] content)
+        {
+            File.WriteAllBytes(path, content);
+            File.SetLastWriteTimeUtc(path, new DateTime(2026, 1, 2));  // copying keeps the time stamp of the source
+            return DiscImage.Read(path, [TinyDisc.Game]);
+        }
+        DiscState CheckAndRemember(DiscImage image)
+        {
+            image = image.Check(_ => { }, CancellationToken.None);
+            settings.Remember(TinyDisc.Game, image);
+            return image.State;
+        }
+
+        byte[] damaged = [.. TinyDisc.American[..^1], 0];
+        foreach (var (bad, good) in new[] { (damaged, TinyDisc.American), (TinyDisc.Beta, TinyDisc.European) })
+        {
+            Assert.AreNotEqual(DiscState.Complete, CheckAndRemember(Copy(bad)));
+            var image = Copy(good);
+            Assert.IsNull(settings.Md5Of(image), "the sum of the bad copy");
+            Assert.AreEqual(DiscState.Complete, CheckAndRemember(image));
+            Assert.IsNotNull(settings.Md5Of(image));
+        }
     }
 
     [TestMethod]

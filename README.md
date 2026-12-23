@@ -27,11 +27,11 @@ Ports of other Ape Escape games may follow. Nothing has been started for them.
 
 Choose the `.iso` file made from your disc, or drop it on the window. The launcher first reads the list of files and the
 game's program in the image; that takes less than a second and tells which game and version it is. Then it reads the whole
-file once, to find out whether the copy is complete.
+file to find out whether the copy is complete. A good copy needs that only once.
 
 It needs a plain `.iso` file. Compressed or split ones (`.chd`, `.cso`, `.zip`, `.bin`/`.cue` and so on) have to be unpacked
 or converted first. The file stays where it is, nothing in it is changed and nothing is sent anywhere. The launcher remembers
-its place and the result of the check in `%LOCALAPPDATA%\Open-Ape\launcher.json`.
+its place, and whether the copy was complete, in `%LOCALAPPDATA%\Open-Ape\launcher.json`.
 
 ## Build and test
 
@@ -53,7 +53,8 @@ For authors of a port, an entry in [`src/games.json`](src/games.json) is all it 
 port, its program relative to the launcher, and the known discs with boot name, size and check sums. `runs` says whether the
 port runs a disc `now`, `later` or `never` (demos and test versions). Play can be pressed when the program is there and the
 chosen disc is complete and marked `now`. It starts the program with one argument, the disc image, and the game goes on when
-the launcher is closed: `ae3-port\ae3-port.exe --disc <image>`.
+the launcher is closed: `ae3-port\ae3-port.exe --disc <image>`. The image is not looked at again at that moment, so the port
+has to say so itself if the file is gone.
 
 ## License
 
