@@ -58,27 +58,30 @@ sealed class FalseGitHub : IDisposable
     /// <summary>The files that can be loaded, by their path. A test can put a fault in the place of one.</summary>
     public Dictionary<string, Func<Question, Answer>> Files { get; } = [];
 
+    public string Repository { get; init; } = TinyDisc.Game.Repository;
+
     /// <summary>In place of the list of releases.</summary>
     public Func<Question, Answer>? List { get; set; }
 
     /// <summary>Puts a version there, as its makers would.</summary>
     public void Publish(TinyPort port, bool isDraft = false, bool isPrerelease = false, bool withList = true, string? tag = null)
     {
-        string folder = $"/download/v{port.Version}/";
-        var assets = new List<object> { Asset("notes.txt", [1, 2, 3]), Asset(port.ArchiveName, port.Archive) };
-        if (withList) assets.Add(Asset(port.ListName, port.List));
-        releases.Add(new
-        {
-            tag_name = tag ?? "v" + port.Version, draft = isDraft, prerelease = isPrerelease, name = "A release", body = (string?)null, assets, html_url = Address,
-        });
+        var files = new Dictionary<string, byte[]> { ["notes.txt"] = [1, 2, 3], [port.ArchiveName] = port.Archive };
+        if (withList) files[port.ListName] = port.List;
+        Publish(tag ?? "v" + port.Version, files, isDraft, isPrerelease);
+    }
 
-        object Asset(string name, byte[] content)
+    public void Publish(string tag, Dictionary<string, byte[]> files, bool isDraft, bool isPrerelease)
+    {
+        var assets = files.Select(file =>
         {
             // As on GitHub, the address leads to another one, and that one has the file.
-            Files.TryAdd(folder + name, _ => new(302, []) { Head = { ["Location"] = "/storage" + folder + name } });
-            Files.TryAdd("/storage" + folder + name, question => Answer.File(content, question));
-            return new { name, size = content.Length, state = "uploaded", browser_download_url = new Uri(Address, folder + name), digest = "sha256:0" };
-        }
+            string path = $"/download/{tag}/{file.Key}";
+            Files.TryAdd(path, _ => new(302, []) { Head = { ["Location"] = "/storage" + path } });
+            Files.TryAdd("/storage" + path, question => Answer.File(file.Value, question));
+            return new { name = file.Key, size = file.Value.Length, state = "uploaded", browser_download_url = new Uri(Address, path), digest = "sha256:0" };
+        }).ToArray();
+        releases.Add(new { tag_name = tag, draft = isDraft, prerelease = isPrerelease, name = "A release", body = (string?)null, assets, html_url = Address });
     }
 
     public static string StorageOf(TinyPort port) => $"/storage/download/v{port.Version}/{port.ArchiveName}";
@@ -126,7 +129,7 @@ sealed class FalseGitHub : IDisposable
         {
             // GitHub turns away whoever does not say what it is.
             if (!question.Head.ContainsKey("User-Agent")) return Answer.Text("Request forbidden", 403);
-            return List?.Invoke(question) ?? (question.Path == $"/repos/{TinyDisc.Game.Repository}/releases?per_page=50" ? Answer.Text(JsonSerializer.Serialize(releases)) : Answer.Text("{\"message\":\"Not Found\"}", 404));
+            return List?.Invoke(question) ?? (question.Path == $"/repos/{Repository}/releases?per_page=50" ? Answer.Text(JsonSerializer.Serialize(releases)) : Answer.Text("{\"message\":\"Not Found\"}", 404));
         }
         return Files.TryGetValue(question.Path, out var file) ? file(question) : Answer.Text("Not Found", 404);
     }

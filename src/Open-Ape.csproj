@@ -9,6 +9,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <Version>0.1.0</Version>
+    <!-- The same source gives the same bytes in every folder, so everybody can compare a download with a build of their own. -->
+    <PathMap>$(MSBuildProjectDirectory)=/open-ape/src</PathMap>
 
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>

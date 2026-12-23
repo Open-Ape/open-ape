@@ -10,7 +10,7 @@
 
 The launcher contains no part of any game. To recognise a disc it holds the name, size and check sum of each known disc
 image, as public disc databases list them, and the check sum of the program on it. It reads the image where it is, changes
-nothing in it and sends nothing anywhere.
+nothing in it and sends nothing of it anywhere.
 
 Everyone uses their own legally obtained copy of a game.
 

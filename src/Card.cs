@@ -52,8 +52,9 @@ sealed class Line : TableLayoutPanel
     readonly Button button = Card.TextButton();
     Action? action;
 
-    public Line()
+    public Line(string name)
     {
+        AccessibleName = name;  // a panel without one is called after the label before it
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
         Dock = DockStyle.Fill;

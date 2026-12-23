@@ -81,14 +81,14 @@ sealed class GitHub
                 var manifest = Manifest.Read(json, port);
                 var archive = release.Assets.FirstOrDefault(a => a.Name == manifest.Archive?.Name && a.Size == manifest.Archive.Size && a.State == "uploaded");
                 if (archive is null || manifest.Version != version!.ToString())
-                    throw new Trouble($"Version {version} is not complete on GitHub.", "Try again later. Perhaps it is being put there right now.");
+                    throw new Trouble($"Version {version} is not complete on GitHub.", "Try again in a few minutes. Perhaps it is just being put there.");
                 return new Offer(manifest, archive.BrowserDownloadUrl, release.Prerelease || manifest.IsEarly, tooNew);
             }
             catch (NewerFormat) { tooNew ??= version; }
             catch (Trouble e) { damaged ??= e; }
         }
         throw tooNew is not null ? new Trouble($"Version {tooNew} of the port needs a newer launcher.", "Get the newest launcher, then try again.") { Page = NewerFormat.Launcher }
-            : damaged ?? new Trouble("There is no version of the port to load yet.", "The page of the port says how far it is.");
+            : damaged ?? new Trouble("There is nothing to download yet.", "The page of the port says how far it is.");
     }
 
     /// <summary>

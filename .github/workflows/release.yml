@@ -1,0 +1,35 @@
+name: Release
+
+# A tag like v0.1.0 makes a draft of a release: the download, its check sums and the text from docs/releases. Only the owners of
+# the repository see a draft. It becomes a release when one of them has read it and presses "Publish".
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.302  # named in the text of the release, so that everybody can build the same bytes
+      - name: The tag has to be the version of the program
+        shell: pwsh
+        run: |
+          $version = (dotnet msbuild src -getProperty:Version).Trim()
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME, but src/Open-Ape.csproj says $version." }
+          if (-not (Test-Path "docs/releases/v$version.md")) { throw "There is no text for this release in docs/releases." }
+      - run: dotnet test tests -c Release
+      - run: ./tools/package.ps1
+        shell: pwsh
+      - name: Make the draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          gh release create $tag --verify-tag --draft --prerelease --title "$($tag.Substring(1)): first test version" --notes-file "docs/releases/$tag.md" (Get-ChildItem publish -File).FullName

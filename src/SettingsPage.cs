@@ -5,7 +5,7 @@ sealed class SettingsPage : Page
 {
     readonly Game game;
     readonly Port port;
-    readonly TableLayoutPanel left = Side(), right = Side();
+    readonly TableLayoutPanel left = Side("Picture and sound"), right = Side("Controls, folders and versions");
     readonly System.Windows.Forms.Timer volumeRests = new() { Interval = 300 };
     readonly List<Action> showAll = [];
     Action saveVolume = () => { };
@@ -26,7 +26,7 @@ sealed class SettingsPage : Page
         Tick(left, "&No sound", "sound", "mute");
 
         Heading(right, "Controller and keyboard");
-        Tick(right, "&Controller works behind other windows", "controllers", "in_background");
+        Tick(right, "&Controller also works in the background", "controllers", "in_background");
         var change = TextButton("Change the &keys…");
         change.Click += (_, _) => Go(Keys);
         Whole(right, change);
@@ -78,9 +78,10 @@ sealed class SettingsPage : Page
         if (!isShowing) Try(() => port.PlayerSettings.Set(section, name, value));
     }
 
-    static TableLayoutPanel Side()
+    static TableLayoutPanel Side(string name)
     {
         var side = Table(3);
+        side.AccessibleName = name;
         side.Dock = DockStyle.Top;
         side.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         side.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -167,7 +168,7 @@ sealed class SettingsPage : Page
     {
         var values = Enumerable.Range(1, 8).Select(n => $"{n}").Prepend("auto").ToList();
         string now = port.PlayerSettings.Get("picture", "scale", v => values.Contains(v.ToLowerInvariant()))?.ToLowerInvariant() ?? "auto";
-        return ([.. values.Select(v => new Option(v switch { "auto" => "As the window needs", "1" => "As on the console", _ => $"{v} times as fine" },
+        return ([.. values.Select(v => new Option(v switch { "auto" => "Automatic", "1" => "As on the console", _ => $"{v} times as fine" },
             () => Set("picture", "scale", v)))], Math.Max(0, values.IndexOf(now)));
     }
 

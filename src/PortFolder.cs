@@ -99,7 +99,7 @@ sealed class PortFolder
             throw new Trouble("Windows cannot read this file.", "Check the drive it is on, or choose another file.", e);
         }
 
-        Trouble NotAPort(Exception? cause) => new($"This file is not an archive of {port}.", $"Choose the file {port}-…-windows-x64.zip as it was loaded.", cause);
+        Trouble NotAPort(Exception? cause) => new($"This file is not an archive of {port}.", $"Choose the file {port}-…-windows-x64.zip as you downloaded it.", cause);
     }
 
     /// <summary>Unpacks an archive, compares every file with the list, and only then makes it the version in use.</summary>
@@ -264,5 +264,5 @@ sealed class PortFolder
         }
     }
 
-    static Trouble Damaged(string what) => new($"{what} is damaged: it is not as the list of this version says.", "Load it again. If that does not help, tell us about it on Discord.");
+    static Trouble Damaged(string what) => new($"{what} is damaged.", "Download it again. If that does not help, tell us about it on Discord.");
 }

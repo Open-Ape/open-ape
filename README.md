@@ -2,36 +2,69 @@
 
 <h1 align="center">Open-Ape</h1>
 
+<p align="center">Play Ape Escape 3 on your PC, from your own disc.</p>
+
 <p align="center">
 <a href="https://github.com/Open-Ape/open-ape/actions/workflows/build.yml"><img src="https://github.com/Open-Ape/open-ape/actions/workflows/build.yml/badge.svg" alt="Build and test"></a>
 <a href="https://discord.gg/NeUzz78wzC"><img src="https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
 
-The launcher for the PC ports of Ape Escape games: choose the image of your own disc, see whether it can be used, and play.
+Ape Escape 3 came out for the PlayStation 2 in 2005. Its *port* is the game's own program, made to run on Windows: no console
+and no emulator is needed. Open-Ape is the launcher for it. It looks at the image of your disc, gets the port, keeps it up to
+date and starts it.
 
-> **There is nothing to play yet, and no download.** The launcher can already check your disc image, but the first port is
-> still in early development. You will need your own copy of the game; no game file is part of this repository, and none may
-> be added.
+> **There is no download yet.** The launcher can do everything that is described here, but the first version of the port is not
+> out. Until then you can [build the launcher yourself](#build-and-test) and see whether your disc image can be used.
 
-<p align="center"><img src="docs/images/launcher.png" alt="The launcher has recognised the American version of Ape Escape 3" width="724"></p>
+## Play
+
+This is how it will be:
+
+1. **Download** the file `open-ape-…-windows-x64.zip`, unpack it into any folder and start `Open-Ape.exe`.
+2. **Choose the image of your disc**, an `.iso` file. A PC with a DVD drive can make one from the disc.
+3. Press **Get Ape Escape 3**, and when it is there, **Play**.
+
+<p align="center"><img src="docs/images/launcher.png" alt="The launcher has recognised the American version of Ape Escape 3, and there is no version of the port to load yet" width="722"></p>
+
+From then on it is only *Play*. When there is a newer version of the port, the launcher says so, and you decide.
+
+- **The disc** has to be the American version for now. The European and the Japanese one come later.
+- **You need your own copy of the game.** No game file is part of this project, and none may be added to it.
+- **The PC** needs Windows 10 or 11 (64 bit) and a graphics card with Direct3D 11. Nothing has to be installed.
+- **Windows may say that it does not know this program,** because it is not signed: *More info*, then *Run anyway*.
+
+## The first version will be a test version
+
+The game can stop in the middle of a level. What was tried by a person, what only by a script, and what nobody has tried yet is
+[written down openly](https://github.com/Open-Ape/ae3-port#state), and the launcher shows this list for the version that you have
+under *What has been tested*. If the game stops, the launcher opens the folder with its log; tell us about it on
+[Discord](https://discord.gg/NeUzz78wzC) or in the [issues of the port](https://github.com/Open-Ape/ae3-port/issues).
+
+The launcher itself was tried on one PC with Windows 11. Not tried yet: Windows 10, and Windows on a processor from ARM.
 
 ## Games
 
 | Game | Port | State |
 |---|---|---|
-| Ape Escape 3 (PlayStation 2) | [ae3-port](https://github.com/Open-Ape/ae3-port) | In early development. The American version comes first, the European and the Japanese one later |
+| Ape Escape 3 (PlayStation 2) | [ae3-port](https://github.com/Open-Ape/ae3-port) | In development, not out yet. The American version comes first, the European and the Japanese one later |
 
 Ports of other Ape Escape games may follow. Nothing has been started for them.
 
-## What it does with your disc image
+## What it does on your PC
 
-Choose the `.iso` file made from your disc, or drop it on the window. The launcher first reads the list of files and the
-game's program in the image; that takes less than a second and tells which game and version it is. Then it reads the whole
-file to find out whether the copy is complete. A good copy needs that only once.
-
-It needs a plain `.iso` file. Compressed or split ones (`.chd`, `.cso`, `.zip`, `.bin`/`.cue` and so on) have to be unpacked
-or converted first. The file stays where it is, nothing in it is changed and nothing is sent anywhere. The launcher remembers
-its place, and whether the copy was complete, in `%LOCALAPPDATA%\Open-Ape\launcher.json`.
+- **Your disc image** stays where it is, and nothing in it is changed. The launcher first reads the list of files and the game's
+  program in it; that takes less than a second and tells which game and version it is. Then it reads the whole file to find out
+  whether the copy is complete, once. It needs a plain `.iso` file; compressed or split ones (`.chd`, `.cso`, `.zip`,
+  `.bin`/`.cue` and so on) have to be unpacked or converted first.
+- **The port** comes from its [releases](https://github.com/Open-Ape/ae3-port/releases). Every file is compared with its check
+  sum before it is used, and the version before stays until the new one has run once. Without a network, *Install from a file…*
+  takes the same archive from a disk.
+- **Nothing is sent anywhere,** and nobody counts anything. At its start the launcher asks GitHub for the newest version of the
+  port. You can switch that off in the settings.
+- **Your saves, settings and logs** are in `Documents\Open-Ape\Ape Escape 3`, and no new version touches them. In the settings
+  you can choose another folder, also one with saves that you already have.
+- **To remove everything,** delete `Open-Ape.exe` and the folder `%LOCALAPPDATA%\Open-Ape`, and your saves if you do not want
+  them any more.
 
 ## Build and test
 
@@ -44,17 +77,47 @@ dotnet build src
 dotnet test tests
 ```
 
-`dotnet run --project src` starts the launcher. The tests make their own tiny disc images, so they need no game. To try
-things without touching your own settings, name another file for them in the environment variable `OPEN_APE_SETTINGS`.
+`dotnet run --project src` starts the launcher. The tests make their own tiny disc images and a tiny port, and they play GitHub
+themselves, so they need no game and no network. Their windows are on a desktop that no screen shows.
+
+To try things without touching your own files, name a folder for everything in the environment variable `OPEN_APE_HOME`. With
+`OPEN_APE_GITHUB` the launcher asks a server on the same PC in place of GitHub.
+
+`tools/package.ps1` makes the download with its check sums. The same source and the same SDK give the same `Open-Ape.exe`, byte
+for byte, so you can compare a release with a build of your own.
 
 ## How it finds a port
 
-For authors of a port, an entry in [`src/games.json`](src/games.json) is all it takes: the name of the game, the page of the
-port, its program relative to the launcher, and the known discs with boot name, size and check sums. `runs` says whether the
-port runs a disc `now`, `later` or `never` (demos and test versions). Play can be pressed when the program is there and the
-chosen disc is complete and marked `now`. It starts the program with one argument, the disc image, and the game goes on when
-the launcher is closed: `ae3-port\ae3-port.exe --disc <image>`. The image is not looked at again at that moment, so the port
-has to say so itself if the file is gone.
+For authors of a port, an entry in [`src/games.json`](src/games.json) is all it takes: the name of the game, the page and the
+GitHub repository of the port, and the known discs with boot name, size and check sums. `runs` says whether the port runs a disc
+`now`, `later` or `never` (demos and test versions).
+
+- **A release** has a tag such as `v0.1.0` and two files: `<port>-0.1.0-windows-x64.zip` and `<port>-0.1.0-windows-x64.json`.
+  `<port>` is the name of the repository. The JSON file is the `manifest.json` of the archive and names the archive as well. The
+  newest version whose `format` the launcher knows is offered, also if it is marked as a pre-release.
+
+  ```json
+  { "format": 1, "name": "ae3-port", "version": "0.1.0", "date": "2026-12-23",
+    "source": "https://github.com/Open-Ape/ae3-port/tree/v0.1.0",
+    "program": "ae3-port.exe", "discs": ["<SHA-1 of the program on a disc that it runs>"],
+    "archive": { "name": "ae3-port-0.1.0-windows-x64.zip", "size": 0, "sha256": "" },
+    "files": [ { "path": "ae3-port.exe", "size": 0, "sha256": "" } ] }
+  ```
+
+  `files` names every file in the archive except `manifest.json`. A `TESTED.txt` is shown as *What has been tested*, and
+  `<port>.ini` has the usual settings.
+- **The start** is `<port>.exe --settings "<folder of the player>\<port>.ini" --disc "<image>"`. The program may put saves and
+  logs into the folder of that file. The game goes on when the launcher is closed.
+- **The end:** 0 is a normal one, 1 means that the program could not start and has said why, and everything else is a stop. After
+  a stop a button opens the newest folder in `logs`.
+
+## Thanks
+
+Before this was written, we looked at how other launchers of this kind behave. [OpenGOAL's](https://github.com/open-goal/launcher)
+gave us two ideas: versions of the port lie side by side with a way back, and the logs are one click away.
+[Zelda 64: Recompiled](https://github.com/Zelda64Recomp/Zelda64Recomp) shows how few choices a first page needs, and
+[Ship of Harkinian](https://github.com/HarbourMasters/Shipwright) recognises a copy of the game by its check sum before anything else
+happens. No code was taken from them.
 
 ## License
 

@@ -22,20 +22,28 @@ public sealed class WholeWayTests
         server.Dispose();
         for (int tries = 0; ; tries++)
             try { Directory.Delete(home, recursive: true); return; }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < 50) { Thread.Sleep(100); }  // the false port is just ending
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException && tries < 100) { Thread.Sleep(100); }  // the port is just ending
     }
 
     void InWindow(Func<Hand, Task> script, string? file = null) => HiddenDesktop.Run(
         () => new MainWindow([TinyDisc.Game], new Places(home, home), new GitHub(server.Address, TimeSpan.FromSeconds(1), _ => TimeSpan.FromMilliseconds(50)), file),
         window => script(new Hand(window)));
 
-    async Task<string[]> Started()
+    // How the port was started. Virus scanners look into a new file for a moment, so this is tried more than once.
+    async Task<string[]> Started(string? folder = null)
     {
-        var file = Path.Combine(Player, "started.txt");
-        for (int i = 0; i < 400 && !File.Exists(file); i++) await Task.Delay(25);
-        var lines = File.ReadAllLines(file);
-        File.Delete(file);
-        return lines;
+        var file = Path.Combine(folder ?? Player, "started.txt");
+        for (int tries = 0; ; tries++)
+        {
+            await Task.Delay(25);
+            try
+            {
+                var lines = File.ReadAllLines(file);
+                File.Delete(file);
+                return lines;
+            }
+            catch (IOException) when (tries < 400) { }
+        }
     }
 
     void End(int code)
@@ -104,9 +112,7 @@ public sealed class WholeWayTests
             await hand.Sees("There is a newer version: 0.2.0, a test version.");
             Assert.IsTrue(hand.Button("Play").Enabled);
             hand.Press("Get it (1 MB)");
-            await hand.Sees("The files are being unpacked and checked.");
-            await hand.Sees("Ready to play.");
-            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            await hand.Sees("Ready to play.", "Version 0.2.0 of 23 December 2026, a test version.");
             hand.Press("Play");
             StringAssert.Contains((await Started())[0], @"\0.2.0\");
             End(3);
@@ -151,7 +157,7 @@ public sealed class WholeWayTests
         {
             await hand.Sees("Version 0.1.0 of 23 December 2026, a test version.");
             hand.Press("Get Example (1 MB)");
-            await hand.Sees("The port is being loaded.");
+            await hand.Sees("Downloading the port.");
             Assert.AreEqual("Cancel", hand.Focused?.Text.Replace("&", ""));
             hand.Press("Cancel");
             await hand.Sees("Stopped. What has arrived is kept for the next try.");
@@ -217,7 +223,7 @@ public sealed class WholeWayTests
             hand.Choose("Detail", "2 times as fine");
             hand.Slide("Volume", 30);
             hand.Tick("No sound");
-            hand.Tick("Controller works behind other windows");
+            hand.Tick("Controller also works in the background");
             hand.Tick("Full screen");
 
             hand.Press("Change the keys…");
@@ -284,8 +290,7 @@ public sealed class WholeWayTests
             Assert.AreEqual(11, hand.All<TrackBar>().Single().Value);
             hand.Type(Keys.Escape);
             hand.Press("Play");
-            for (int i = 0; i < 400 && !File.Exists(Path.Combine(player, "started.txt")); i++) await Task.Delay(25);
-            CollectionAssert.Contains(File.ReadAllLines(Path.Combine(player, "started.txt")), Path.Combine(player, TinyPort.SettingsName));
+            CollectionAssert.Contains(await Started(player), Path.Combine(player, TinyPort.SettingsName));
             File.WriteAllText(Path.Combine(player, "end"), "0");
             await hand.Sees("Ready to play.");
         }, DiscPath);

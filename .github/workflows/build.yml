@@ -15,3 +15,11 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build src -c Release
       - run: dotnet test tests -c Release
+      # What people would download, made from this state. It is kept for some days on the page of this run.
+      - run: ./tools/package.ps1
+        shell: pwsh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: open-ape
+          path: publish/files
+          retention-days: 7

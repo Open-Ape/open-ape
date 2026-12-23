@@ -206,7 +206,7 @@ public sealed class PortFolderTests
     public void DamagedFilesAreFound()
     {
         Install(new TinyPort("0.1.0"));
-        const string end = " is damaged: it is not as the list of this version says.";
+        const string end = " is damaged.";
         Fails(new TinyPort("0.2.0", others: new() { ["image/game.elf"] = [1, 2, 3] }), "image/game.elf" + end);
         Fails(new TinyPort("0.2.0", others: new() { ["image/game.json"] = "[]"u8.ToArray() }), "image/game.json" + end);
         Fails(new TinyPort("0.2.0", others: new() { ["image/game.json"] = "{ }"u8.ToArray() }), "image/game.json" + end);

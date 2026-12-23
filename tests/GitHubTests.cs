@@ -99,7 +99,7 @@ public sealed class GitHubTests
     [TestMethod]
     public async Task NoVersionYet()
     {
-        await Fails(Newest, "There is no version of the port to load yet.", "The page of the port says how far it is.");
+        await Fails(Newest, "There is nothing to download yet.", "The page of the port says how far it is.");
         server.List = _ => Answer.Text("{\"message\":\"Not Found\"}", 404);
         await Fails(Newest, "This version of the port is not on GitHub.", "The page of the port says how far it is.");
     }
@@ -108,7 +108,7 @@ public sealed class GitHubTests
     public async Task VersionThatIsJustBeingPutThere()
     {
         server.Publish(new TinyPort("0.2.0", list => { if (list["archive"] is JsonObject archive) archive["size"] = 5; }));
-        await Fails(Newest, "Version 0.2.0 is not complete on GitHub.", "Try again later. Perhaps it is being put there right now.");
+        await Fails(Newest, "Version 0.2.0 is not complete on GitHub.", "Try again in a few minutes. Perhaps it is just being put there.");
         server.Publish(new TinyPort("0.1.0"));
         Assert.AreEqual("0.1.0", (await Newest()).Manifest.Version);
     }

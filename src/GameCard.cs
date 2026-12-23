@@ -10,7 +10,7 @@ sealed class GameCard : Card
     readonly Label answer = LiveLabel(), advice = LiveLabel();
     readonly Label amount = new() { AutoSize = true, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
     readonly ProgressBar checking = Bar("Checking the disc image"), loading = Bar("Getting the port");
-    readonly Line state = new(), version = new();
+    readonly Line state = new("State"), version = new("Version");
     readonly TextLink options, tested, works;
     readonly System.Windows.Forms.Timer clock = new() { Interval = 100 };
     CancellationTokenSource check = new();
@@ -43,7 +43,7 @@ sealed class GameCard : Card
         checking.Margin = new Padding(19, 6, 0, 0);
         main.Font = MainWindow.Heading(1.3f);
         main.Margin = new Padding(5, 0, 0, 0);
-        var way = new TableLayoutPanel { ColumnCount = 2, Dock = DockStyle.Fill, Margin = new Padding(5, 0, 0, 0) };
+        var way = new TableLayoutPanel { AccessibleName = "Progress", ColumnCount = 2, Dock = DockStyle.Fill, Margin = new Padding(5, 0, 0, 0) };
         way.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         way.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         loading.Anchor = AnchorStyles.Left | AnchorStyles.Right;
@@ -231,10 +231,10 @@ sealed class GameCard : Card
         if (job is null) return;
         state.Say(job.Step switch
         {
-            Step.Asking => "GitHub is asked for the newest version.",
-            Step.Loading => "The port is being loaded.",
-            Step.Waiting => "The connection was lost. It is tried again.",
-            _ => "The files are being unpacked and checked.",
+            Step.Asking => "Asking GitHub for the newest version.",
+            Step.Loading => "Downloading the port.",
+            Step.Waiting => "The connection was lost. Trying again.",
+            _ => "Unpacking and checking the files.",
         }, "Canc&el", stop!.Cancel);
         long all = job.All, done = Math.Min(job.Done, all);
         loading.Value = all == 0 ? 0 : (int)(done * 100 / all);

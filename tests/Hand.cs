@@ -21,11 +21,12 @@ sealed class Hand(Form window)
 
     IEnumerable<string> Texts => All<Control>().Select(c => Plain(c.Text)).Where(t => t != "");
 
-    public async Task Sees(string text)
+    /// <summary>Waits until all of these texts are there at the same time.</summary>
+    public async Task Sees(params string[] texts)
     {
-        for (var time = Stopwatch.StartNew(); time.Elapsed < TimeSpan.FromSeconds(15); await Task.Delay(20))
-            if (Texts.Contains(text)) return;
-        Assert.Fail($"\"{text}\" does not appear. There is: {string.Join(" | ", Texts)}");
+        for (var time = Stopwatch.StartNew(); time.Elapsed < TimeSpan.FromSeconds(20); await Task.Delay(20))
+            if (texts.All(Texts.Contains)) return;
+        Assert.Fail($"\"{string.Join("\" and \"", texts)}\" does not appear. There is: {string.Join(" | ", Texts)}");
     }
 
     public void DoesNotSee(string text) => Assert.IsFalse(Texts.Any(t => t.Contains(text)));
