@@ -5,6 +5,10 @@
 <p align="center">Play Ape Escape 3 on your PC, from your own disc.</p>
 
 <p align="center">
+<a href="https://github.com/Open-Ape/open-ape/releases"><img src="https://img.shields.io/github/v/release/Open-Ape/open-ape?include_prereleases&label=Download&style=for-the-badge&color=2ea043" alt="Download the newest version" height="40"></a>
+</p>
+
+<p align="center">
 <a href="https://github.com/Open-Ape/open-ape/actions/workflows/build.yml"><img src="https://github.com/Open-Ape/open-ape/actions/workflows/build.yml/badge.svg" alt="Build and test"></a>
 <a href="https://discord.gg/NeUzz78wzC"><img src="https://img.shields.io/badge/Discord-join%20us-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
 </p>
@@ -13,30 +17,28 @@ Ape Escape 3 came out for the PlayStation 2 in 2005. Its *port* is the game's ow
 and no emulator is needed. Open-Ape is the launcher for it. It looks at the image of your disc, gets the port, keeps it up to
 date and starts it.
 
-> **There is no download yet.** The launcher can do everything that is described here, but the first version of the port is not
-> out. Until then you can [build the launcher yourself](#build-and-test) and see whether your disc image can be used.
-
 ## Play
 
-This is how it will be:
-
-1. **Download** the file `open-ape-…-windows-x64.zip`, unpack it into any folder and start `Open-Ape.exe`.
+1. **[Download](https://github.com/Open-Ape/open-ape/releases)** the file `open-ape-…-windows-x64.zip`, unpack it into any
+   folder and start `Open-Ape.exe`.
 2. **Choose the image of your disc**, an `.iso` file. A PC with a DVD drive can make one from the disc.
 3. Press **Get Ape Escape 3**, and when it is there, **Play**.
 
-<p align="center"><img src="docs/images/launcher.png" alt="The launcher has recognised the American version of Ape Escape 3, and there is no version of the port to load yet" width="722"></p>
+<p align="center"><img src="docs/images/launcher.png" alt="The launcher has recognised the American version of Ape Escape 3 and is ready to play" width="722"></p>
 
 From then on it is only *Play*. When there is a newer version of the port, the launcher says so, and you decide.
 
 - **The disc** has to be the American version for now. The European and the Japanese one come later.
 - **You need your own copy of the game.** No game file is part of this project, and none may be added to it.
-- **The PC** needs Windows 10 or 11 (64 bit) and a graphics card with Direct3D 11. Nothing has to be installed.
+- **The PC** needs Windows 11, or Windows 10 from version 1909 on (64 bit), and a graphics card with Direct3D 11. Nothing has to be
+  installed.
 - **Windows may say that it does not know this program,** because it is not signed: *More info*, then *Run anyway*. Where
   *Smart App Control* of Windows 11 is on, programs without a signature do not run at all.
 
-## The first version will be a test version
+## This is a test version
 
-The game can stop in the middle of a level. What was tried by a person, what only by a script, and what nobody has tried yet is
+The game can stop in the middle of a level. It has been played by one person, on one PC with a fast graphics card, so nobody knows
+yet how it runs on yours. What was tried by a person, what only by a script, and what nobody has tried yet is
 [written down openly](https://github.com/Open-Ape/ae3-port#state), and the launcher shows this list for the version that you have
 under *What has been tested*. If the game stops, a button opens the folder with its log; tell us about it on
 [Discord](https://discord.gg/NeUzz78wzC) or in the [issues of the port](https://github.com/Open-Ape/ae3-port/issues).
@@ -47,7 +49,7 @@ The launcher itself was tried on one PC with Windows 11. Not tried yet: Windows 
 
 | Game | Port | State |
 |---|---|---|
-| Ape Escape 3 (PlayStation 2) | [ae3-port](https://github.com/Open-Ape/ae3-port) | In development, not out yet. The American version comes first, the European and the Japanese one later |
+| Ape Escape 3 (PlayStation 2) | [ae3-port](https://github.com/Open-Ape/ae3-port) | Test version. The American version runs; the European and the Japanese one come later |
 
 Ports of other Ape Escape games may follow. Nothing has been started for them.
 
@@ -59,9 +61,10 @@ Ports of other Ape Escape games may follow. Nothing has been started for them.
   `.bin`/`.cue` and so on) have to be unpacked or converted first.
 - **The port** comes from its [releases](https://github.com/Open-Ape/ae3-port/releases). Every file is compared with its check
   sum before it is used, and the version before stays until the new one has run once. Without a network, *Install from a file…*
-  takes the same archive from a disk.
+  takes the same archive from a disk. Only take one that comes from that page: the launcher sees whether it is complete, not who has
+  made it.
 - **Nothing is sent anywhere,** and nobody counts anything. At its start the launcher asks GitHub for the newest version of the
-  port. You can switch that off in the settings.
+  port and of itself. You can switch that off in the settings.
 - **Your saves, settings and logs** are in `Documents\Open-Ape\Ape Escape 3`, and no new version touches them. In the settings
   you can choose another folder, also one with saves that you already have.
 - **To remove everything,** delete `Open-Ape.exe` and the folder `%LOCALAPPDATA%\Open-Ape`, and your saves if you do not want

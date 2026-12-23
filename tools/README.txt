@@ -22,8 +22,8 @@ WHERE THINGS ARE
 
 WHAT IT DOES WITHOUT BEING ASKED
 
-  When it starts, it asks GitHub for the newest version of the port. You can switch that
-  off in the settings. It sends nothing else, and nobody counts anything.
+  When it starts, it asks GitHub for the newest version of the port and of itself. You can
+  switch that off in the settings. It sends nothing else, and nobody counts anything.
 
 
 Source, help, and what works so far:  https://github.com/Open-Ape/open-ape
