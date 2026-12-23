@@ -1,0 +1,144 @@
+using System.Text;
+
+namespace OpenApe.Tests;
+
+/// <summary>Changes in the settings file of the player: one line, and nothing else.</summary>
+[TestClass]
+public sealed class PortSettingsTests
+{
+    readonly string folder = Directory.CreateTempSubdirectory("open-ape-test-").FullName;
+
+    [TestCleanup]
+    public void Clean() => Directory.Delete(folder, recursive: true);
+
+    string FilePath => Path.Combine(folder, "player", TinyPort.SettingsName);
+    string Template => Path.Combine(folder, "usual.ini");
+
+    PortSettings Of(string? text, Encoding? encoding = null)
+    {
+        File.WriteAllText(Template, TinyPort.UsualSettings.ReplaceLineEndings("\n"));
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        if (text is null) File.Delete(FilePath);
+        else File.WriteAllText(FilePath, text, encoding ?? new UTF8Encoding(false));
+        return new(FilePath, Template);
+    }
+
+    void Becomes(string before, string section, string name, string value, string after)
+    {
+        var settings = Of(before);
+        settings.Set(section, name, value);
+        Assert.AreEqual(after, File.ReadAllText(FilePath));
+        Assert.AreEqual(value, settings.Get(section, name));
+    }
+
+    [TestMethod]
+    public void OnlyTheValueOfOneLineChanges()
+    {
+        Becomes("; mine\r\n[sound]\r\nvolume = 80 ; 0 to 100\r\nbass = 3\r\n\r\n[video]\r\nhello\r\n", "sound", "volume", "35",
+            "; mine\r\n[sound]\r\nvolume = 35 ; 0 to 100\r\nbass = 3\r\n\r\n[video]\r\nhello\r\n");
+        Becomes("[Sound]\n  VOLUME=7;quiet\n", "sound", "volume", "8", "[Sound]\n  VOLUME=8;quiet\n");
+        Becomes("[picture]\nscale=\n", "picture", "scale", "4", "[picture]\nscale= 4\n");
+        Becomes("[picture]\nscale = 2", "picture", "scale", "auto", "[picture]\nscale = auto");
+        Becomes("[keys]\nr1 = E Space\nl1 =   # none\n", "keys", "l1", "Q", "[keys]\nr1 = E Space\nl1 = Q   # none\n");
+        Becomes("[keys]\ncross = K\n", "keys", "cross", "", "[keys]\ncross = \n");
+    }
+
+    [TestMethod]
+    public void LineThatIsMissingComesIntoItsPart()
+    {
+        Becomes("[sound]\nmute = no\n\n[picture]\nwidth = 5\n", "sound", "volume", "5", "[sound]\nmute = no\nvolume = 5\n\n[picture]\nwidth = 5\n");
+        Becomes("[sound]\r\nmute = no", "sound", "volume", "5", "[sound]\r\nmute = no\r\nvolume = 5");
+        Becomes("[sound]\r\n", "sound", "volume", "5", "[sound]\r\nvolume = 5\r\n");
+        Becomes("; nothing\n", "sound", "volume", "5", "; nothing\n\n[sound]\nvolume = 5\n");
+        Becomes("; nothing", "sound", "volume", "5", "; nothing\r\n\r\n[sound]\r\nvolume = 5\r\n");
+        Becomes("", "sound", "volume", "5", "[sound]\r\nvolume = 5\r\n");
+        Becomes("volume = 9\n[sound\nvolume = 8\n", "sound", "volume", "5", "volume = 9\n[sound\nvolume = 8\n\n[sound]\nvolume = 5\n");
+    }
+
+    [TestMethod]
+    public void WithoutAFileTheUsualOneIsTheBeginning()
+    {
+        var settings = Of(null);
+        Assert.AreEqual("80", settings.Get("sound", "volume"));
+        Assert.IsFalse(File.Exists(FilePath), "reading makes no file");
+        settings.Set("sound", "volume", "20");
+        Assert.AreEqual(TinyPort.UsualSettings.ReplaceLineEndings("\n").Replace("volume = 80", "volume = 20"), File.ReadAllText(FilePath));
+    }
+
+    [TestMethod]
+    public void TheLastLineThatMakesSenseCounts()
+    {
+        var settings = Of("[sound]\nvolume = 10\nvolume = 20\n[sound]\nvolume = loud\n");
+        bool IsNumber(string value) => int.TryParse(value, out _);
+        Assert.AreEqual("20", settings.Get("sound", "volume", IsNumber));
+        settings.Set("sound", "volume", "30");
+        Assert.AreEqual("30", settings.Get("sound", "volume", IsNumber));
+        Assert.AreEqual("80", Of("[sound]\nvolume = loud\n").Get("sound", "volume", IsNumber), "the usual value");
+    }
+
+    [TestMethod]
+    public void FoldersAreReadAsThePortReadsThem()
+    {
+        var player = Path.GetDirectoryName(FilePath)!;
+        Assert.AreEqual(Path.Combine(player, "cards"), Of("[game]\n").Cards);
+        Assert.AreEqual(@"D:\My games; old #1\cards", Of("[game]\ncards = D:\\My games; old #1\\cards\n").Cards);
+        Assert.AreEqual(@"D:\a b", Of("[game] ; mine\ncards = \"D:\\a b\" ; the good ones\n").Cards);
+        Assert.AreEqual(Path.Combine(folder, "all logs"), Of("[log]\nfolder = ../all logs\n").Logs);
+
+        Becomes("[game]\ncards = cards\n", "game", "cards", @"D:\Übung; #1\サル", "[game]\ncards = D:\\Übung; #1\\サル\n");
+        // A note behind a text is only one if the text is in quotes.
+        Becomes("[game]\ncards = \"C:\\a b\" ; the good ones\n", "game", "cards", @"D:\c", "[game]\ncards = \"D:\\c\" ; the good ones\n");
+    }
+
+    [TestMethod]
+    public void EveryByteThatIsNotUnderstoodStays()
+    {
+        byte[] before = [0xEF, 0xBB, 0xBF, .. "[sound]\nvolume = 1\n; caf"u8, 0xE9, 0xFF, 0x00, (byte)'\n', .. "[?"u8, 0x81, .. "]\n"u8];
+        Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
+        File.WriteAllBytes(FilePath, before);
+        new PortSettings(FilePath, null).Set("sound", "volume", "2");
+        byte[] after = [.. before];
+        after[Array.IndexOf(before, (byte)'1')] = (byte)'2';
+        CollectionAssert.AreEqual(after, File.ReadAllBytes(FilePath));
+    }
+
+    [TestMethod]
+    public void FileThatThePortCannotReadIsLeftAlone()
+    {
+        var settings = Of("[sound]\nvolume = 1\n", Encoding.Unicode);
+        var before = File.ReadAllBytes(FilePath);
+        Assert.AreEqual("The settings file is stored as UTF-16, and the port cannot read that.", Assert.ThrowsExactly<Trouble>(() => settings.Set("sound", "volume", "2")).Message);
+        CollectionAssert.AreEqual(before, File.ReadAllBytes(FilePath));
+    }
+
+    [TestMethod]
+    public void AnythingAtAllIsReadWithoutACrash()
+    {
+        var dice = new Random(1);
+        const string letters = "[]=;#\"\n\r sound volume keys cross game cards 0123";
+        for (int i = 0; i < 300; i++)
+        {
+            var text = new string([.. Enumerable.Range(0, dice.Next(200)).Select(_ => letters[dice.Next(letters.Length)])]);
+            var settings = Of(text);
+            settings.Set("sound", "volume", "42");
+            settings.Set("game", "cards", "D:\\x");
+            Assert.AreEqual("42", settings.Get("sound", "volume"), text);
+            Assert.AreEqual("D:\\x", settings.Get("game", "cards"), text);
+        }
+    }
+
+    [TestMethod]
+    public void KeysAreCalledAsInThePort()
+    {
+        foreach (var (key, name) in new[] { (Keys.A, "A"), (Keys.D7, "7"), (Keys.NumPad3, "Num3"), (Keys.F12, "F12"), (Keys.Oem102, "Angle"), (Keys.LShiftKey, "LeftShift"), (Keys.Enter, "Enter") })
+            Assert.AreEqual(name, KeyNames.Of(key));
+        foreach (var key in new[] { Keys.LWin, Keys.F13, Keys.VolumeUp, Keys.PrintScreen, Keys.None }) Assert.IsNull(KeyNames.Of(key), $"{key}");
+        Assert.AreEqual("E, Space, Left Shift, Page Up, F1, Num 3, 7", KeyNames.ForPeople("E Space,LeftShift PageUp F1 Num3 7").Replace("Num3", "Num 3"));
+        // Where the keys lie: both Shift keys, and the right Ctrl key with its extra mark.
+        Assert.AreEqual(Keys.LShiftKey, KeyNames.Side(Keys.ShiftKey, 0x2A));
+        Assert.AreEqual(Keys.RShiftKey, KeyNames.Side(Keys.ShiftKey, 0x36));
+        Assert.AreEqual(Keys.LControlKey, KeyNames.Side(Keys.ControlKey, 0x1D));
+        Assert.AreEqual(Keys.RControlKey, KeyNames.Side(Keys.ControlKey, 0x11D));
+        Assert.AreEqual(Keys.Q, KeyNames.Side(Keys.Q, 0x10));
+    }
+}

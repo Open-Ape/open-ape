@@ -1,37 +1,9 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace OpenApe;
-
-/// <summary>Whether a port runs a disc: now, after the first version, or not at all (demos, test versions).</summary>
-enum Runs { Now, Later, Never }
-
-/// <summary>A known disc. Without the sum of its boot program only the full check can recognise it for sure.</summary>
-sealed record Disc(string Name, Runs Runs, string Boot, long Size, string Md5, string? ProgramSha1 = null);
-
-/// <summary>An entry of games.json, the only place that knows about a particular game.</summary>
-sealed record Game(string Name, string Page, string Program, Disc[] Discs)
-{
-    public static Game[] All { get; } = Load();
-
-    /// <summary>The version that the port is made for before all others.</summary>
-    public Disc First => Discs.First(d => d.Runs == Runs.Now);
-
-    static Game[] Load()
-    {
-        var options = new JsonSerializerOptions(JsonSerializerDefaults.Strict)
-        {
-            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-            Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase, allowIntegerValues: false) },
-        };
-        using var json = typeof(Game).Assembly.GetManifestResourceStream("games.json")!;
-        return JsonSerializer.Deserialize<Game[]>(json, options)!;
-    }
-}
 
 enum DiscState
 {

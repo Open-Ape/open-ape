@@ -6,11 +6,14 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <UseWindowsForms>true</UseWindowsForms>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="MSTest" Version="4.5.3" />
     <ProjectReference Include="../src/Open-Ape.csproj" />
+    <ProjectReference Include="false-port/false-port.csproj" />
+    <Compile Remove="false-port/**" />
   </ItemGroup>
 
 </Project>

@@ -20,7 +20,7 @@ static class TinyDisc
     public static readonly byte[] Beta = Make("SCES_000.02", BetaProgram);
     public static readonly byte[] Demo = Make("PCPX_000.03", ShopProgram);
 
-    public static readonly Game Game = new("Example", "https://example.org/", "example/example.exe",
+    public static readonly Game Game = new("Example", "https://example.org/", "Example/example-port",
     [
         Entry("American version", Runs.Now, "SCUS_000.01", American, ShopProgram),
         Entry("European version", Runs.Later, "SCES_000.02", European, ShopProgram),

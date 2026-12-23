@@ -2,7 +2,7 @@
   {
     "name": "Ape Escape 3",
     "page": "https://github.com/Open-Ape/ae3-port#state",
-    "program": "ae3-port/ae3-port.exe",
+    "repository": "Open-Ape/ae3-port",
     "discs": [
       {
         "name": "American version",

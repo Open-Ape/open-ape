@@ -22,7 +22,8 @@ public sealed class LauncherTests
         foreach (var game in Game.All)
         {
             Assert.StartsWith("https://", game.Page);
-            Assert.EndsWith(".exe", game.Program);
+            Assert.MatchesRegex("^[A-Za-z0-9-]+/[A-Za-z0-9-]+$", game.Repository);
+            Assert.IsLessThan(0, game.Name.IndexOfAny(Path.GetInvalidFileNameChars()), "It is the name of a folder too.");
             Assert.IsTrue(game.Discs.Any(d => d.Runs == Runs.Now), $"{game.Name}: which version does the port run first?");
             foreach (var disc in game.Discs)
             {
@@ -44,7 +45,7 @@ public sealed class LauncherTests
             foreach (var disc in game.Discs)
                 foreach (var state in Enum.GetValues<DiscState>())
                 {
-                    var (answer, advice) = GameCard.Describe(game, Image(state, disc));
+                    var (answer, advice) = GameCard.Describe(game, Image(state, disc), null);
                     foreach (var text in new[] { answer, advice })
                     {
                         Assert.EndsWith(".", text);
@@ -57,29 +58,21 @@ public sealed class LauncherTests
     public void AnswersNameTheVersion()
     {
         var discs = TinyDisc.Game.Discs;
-        Assert.AreEqual(("This is the American version, and the copy is complete.", "The port is made for this version first."),
-            GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[0])));
+        Assert.AreEqual(("This is the American version, and the copy is complete.", "The port runs this version."),
+            GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[0]), null));
         Assert.AreEqual(("This is the European version, and the copy is complete.", "The port is made for the American version first. This one comes later."),
-            GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[1])));
+            GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[1]), null));
         Assert.AreEqual("This is the American version, but it is damaged or changed.",
-            GameCard.Describe(TinyDisc.Game, Image(DiscState.Damaged, discs[0])).Answer);
+            GameCard.Describe(TinyDisc.Game, Image(DiscState.Damaged, discs[0]), null).Answer);
         Assert.AreEqual("It is not certain yet which version this is.",
-            GameCard.Describe(TinyDisc.Game, Image(DiscState.Recognised, discs[2])).Answer);
+            GameCard.Describe(TinyDisc.Game, Image(DiscState.Recognised, discs[2]), null).Answer);
     }
 
     [TestMethod]
     [DataRow("SCKA-20062", "This is another game or an unknown version (SCKA-20062).")]
     [DataRow(null, "This is another game or an unknown version.")]
     public void UnknownVersionIsNotCalledAnotherGame(string? serial, string expected) =>
-        Assert.AreEqual(expected, GameCard.Describe(TinyDisc.Game, Image(DiscState.OtherGame) with { Serial = serial }).Answer);
-
-    [TestMethod]
-    public void PlayPassesTheDiscToTheProgramNextToTheLauncher()
-    {
-        var start = GameCard.StartOf(TinyDisc.Game, Image(DiscState.Complete));
-        Assert.AreEqual(Path.Combine(AppContext.BaseDirectory, "example", "example.exe"), start.FileName);
-        CollectionAssert.AreEqual(new[] { "--disc", @"C:\Games\My disc.iso" }, start.ArgumentList);
-    }
+        Assert.AreEqual(expected, GameCard.Describe(TinyDisc.Game, Image(DiscState.OtherGame) with { Serial = serial }, null).Answer);
 
     [TestMethod]
     public void ChoiceAndSumAreRemembered()

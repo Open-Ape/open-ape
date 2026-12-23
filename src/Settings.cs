@@ -2,13 +2,29 @@ using System.Text.Json;
 
 namespace OpenApe;
 
-/// <summary>The disc image last chosen for each game, kept between starts.</summary>
+/// <summary>Where things are kept: what can be loaded again, and what belongs to the player.</summary>
+sealed record Places(string Home, string Documents)
+{
+    /// <summary>The variable lets tests and trials leave the things of the player alone. Then all of it is in that folder.</summary>
+    public static Places OfThisUser()
+    {
+        if (Environment.GetEnvironmentVariable("OPEN_APE_HOME") is { Length: > 0 } other) return new(Path.GetFullPath(other), Path.GetFullPath(other));
+        return new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Open-Ape"),
+            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Open-Ape"));
+    }
+
+    public string Settings => Path.Combine(Home, "launcher.json");
+    public string PortOf(Game game) => Path.Combine(Home, "ports", game.Port);
+    public string PlayerOf(Game game) => Path.Combine(Documents, game.Name);
+}
+
+/// <summary>What the launcher remembers for each game between starts.</summary>
 sealed class Settings
 {
-    // Size and time stamp tell whether the sum still belongs to the file.
-    sealed record Choice(string Path, long Size, DateTime Changed, string? Md5);
+    // Size and time stamp of the disc image tell whether the sum still belongs to the file.
+    sealed record Choice(string? Path = null, long Size = 0, DateTime Changed = default, string? Md5 = null, string? Folder = null, bool Ask = true);
 
-    static readonly JsonSerializerOptions Json = new() { RespectNullableAnnotations = true, WriteIndented = true };
+    static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     readonly string file;
     readonly Dictionary<string, Choice?> choices;
@@ -26,23 +42,34 @@ sealed class Settings
         }
     }
 
-    /// <summary>The variable lets tests and trials leave the settings of the player alone.</summary>
-    public static Settings OfThisUser() => new(
-        Environment.GetEnvironmentVariable("OPEN_APE_SETTINGS") is { Length: > 0 } other
-            ? Path.GetFullPath(other)
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Open-Ape", "launcher.json"));
-
-    public string? PathFor(Game game) => choices.GetValueOrDefault(game.Name)?.Path;
+    public string? PathFor(Game game) => Of(game).Path;
 
     /// <summary>The sum of an earlier full check, if the copy was complete and the file has not changed since.</summary>
     public string? Md5Of(DiscImage image) =>
         choices.Values.FirstOrDefault(c => c is not null
             && (c.Path, c.Size, c.Changed) == (image.FilePath, image.Size, image.Changed))?.Md5;
 
-    public void Remember(Game game, DiscImage image)
+    // A bad copy is checked again next time: a better one put in its place has the same size and often the same time stamp.
+    public void Remember(Game game, DiscImage image) => Change(game, Of(game) with
     {
-        // A bad copy is checked again next time: a better one put in its place has the same size and often the same time stamp.
-        choices[game.Name] = new Choice(image.FilePath, image.Size, image.Changed, image.State == DiscState.Complete ? image.Md5 : null);
+        Path = image.FilePath, Size = image.Size, Changed = image.Changed, Md5 = image.State == DiscState.Complete ? image.Md5 : null,
+    });
+
+    /// <summary>The folder with the player's settings, saves and logs, if it is not the usual one.</summary>
+    public string? FolderFor(Game game) => Of(game).Folder;
+
+    public void SetFolder(Game game, string? folder) => Change(game, Of(game) with { Folder = folder });
+
+    /// <summary>Whether to ask GitHub for a newer version at every start.</summary>
+    public bool AsksFor(Game game) => Of(game).Ask;
+
+    public void SetAsks(Game game, bool ask) => Change(game, Of(game) with { Ask = ask });
+
+    Choice Of(Game game) => choices.GetValueOrDefault(game.Name) ?? new();
+
+    void Change(Game game, Choice choice)
+    {
+        choices[game.Name] = choice;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
@@ -50,7 +77,7 @@ sealed class Settings
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            // The image has to be chosen again next time. That is no reason to disturb anyone now.
+            // It has to be chosen again next time. That is no reason to disturb anyone now.
         }
     }
 }

@@ -7,6 +7,6 @@ static class Program
     {
         ApplicationConfiguration.Initialize();
         Application.SetColorMode(SystemColorMode.System);
-        Application.Run(new MainWindow(Game.All, Settings.OfThisUser(), args.FirstOrDefault()));
+        Application.Run(new MainWindow(Game.All, Places.OfThisUser(), GitHub.OfThisUser(), args.FirstOrDefault()));
     }
 }
