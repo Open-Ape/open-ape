@@ -22,6 +22,7 @@ sealed class GameCard : Card
     Trouble? trouble;           // with the last job or start
     bool wasStopped;            // the last job, by the player
     bool isRunning, isAsking;
+    Task tidying = Task.CompletedTask;
     End ended;
 
     public GameCard(Game game, Settings settings, Port port)
@@ -94,7 +95,7 @@ sealed class GameCard : Card
     public async void Begin()
     {
         LookForGame();
-        await Task.Run(Port.CleanUp);
+        await (tidying = Task.Run(Port.CleanUp));
         if (!settings.AsksFor(Game)) return;
         isAsking = true;
         try { await Port.AskAsync(CancellationToken.None); }
@@ -259,7 +260,11 @@ sealed class GameCard : Card
         (job, stop, trouble, wasStopped, ended) = (new Progress(), new CancellationTokenSource(), null, false, End.Normal);
         RefreshPort();
         state.Button.Focus();
-        try { await task(job, stop.Token); }
+        try
+        {
+            await tidying;
+            await task(job, stop.Token);
+        }
         catch (Trouble e) { trouble = e; }
         catch (OperationCanceledException) { wasStopped = true; }
         bool hadFocus = ContainsFocus;

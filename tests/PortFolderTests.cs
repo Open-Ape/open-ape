@@ -179,6 +179,12 @@ public sealed class PortFolderTests
         Fresh.HasRun("0.2.0");
         Assert.IsTrue(File.Exists(save));
         Assert.AreEqual("0.2.0", Fresh.Current!.Version);
+
+        // Also not when the same version comes once more.
+        Install(new TinyPort("0.1.0"));
+        Assert.AreEqual("hours of work", File.ReadAllText(save));
+        Assert.AreEqual("0.1.0", Fresh.Current!.Version);
+        CollectionAssert.AreEqual(new[] { "0.1.0", "0.2.0" }, Folders);
     }
 
     [TestMethod]
@@ -188,7 +194,8 @@ public sealed class PortFolderTests
         foreach (var name in new[] { "new", "old" })
         {
             Directory.CreateDirectory(Path.Combine(Folder, name));
-            File.WriteAllText(Path.Combine(Folder, name, "half a file"), "");
+            File.Copy(Path.Combine(Folder, "0.1.0", "manifest.json"), Path.Combine(Folder, name, "manifest.json"));
+            File.WriteAllText(Path.Combine(Folder, name, TinyPort.Program), "half a file");
         }
         var part = Fresh.FileFor(new PortArchive("x.zip", 5, new string('a', 64)));
         File.WriteAllText(part, "half");

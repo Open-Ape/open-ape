@@ -278,7 +278,10 @@ public sealed class WholeWayTests
             var page = hand.Card.SettingsPage;
 
             page.TakeFolder(cards);
-            await hand.Sees("The saves in this folder are used from now on.");
+            await hand.Sees("The saves in this folder are used from now on.", cards);
+            page.TakeFolder(Path.Combine(whole, "cards", "card1"));  // one step too far
+            await hand.Sees(Path.Combine(whole, "cards"));
+            page.TakeFolder(cards);
             await hand.Sees(cards);
             page.TakeFolder(whole);
             await hand.Sees(Path.Combine(whole, "cards"));
@@ -342,11 +345,13 @@ public sealed class WholeWayTests
             await hand.Sees("Version 0.1.0 of 23 December 2026, a test version.");
             hand.Press("Get Example (1 MB)");
             await hand.Sees("To play, choose a complete American version.");
+            hand.All<TextLink>().Single(l => l.Text == "&What has been tested").Focus();
             hand.Follow("What has been tested");
             await hand.Sees("Tried by a person: the first stage.\r\nNot tried yet: everything else.\r\n");
             await hand.Sees("The source of this version");
             hand.Press("Back");
             await hand.Sees("To play, choose a complete American version.");
+            Assert.AreEqual("&What has been tested", hand.Focused?.Text, "back where the player was");
         });
     }
 

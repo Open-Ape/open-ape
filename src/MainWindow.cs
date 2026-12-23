@@ -7,7 +7,7 @@ sealed class MainWindow : Form
 {
     readonly GameCard[] cards;
     readonly TableLayoutPanel start = Table();
-    readonly Stack<Page> open = [];
+    readonly Stack<(Page Page, Control? From)> open = [];
     int turns;
 
     public MainWindow(Game[] games, Places places, GitHub github, string? firstFile)
@@ -79,7 +79,7 @@ sealed class MainWindow : Form
         ResumeLayout(true);
 
         Activated += (_, _) => { foreach (var card in cards) card.LookForGame(); };
-        FormClosing += (_, _) => { foreach (var page in open) page.Disappear(); };
+        FormClosing += (_, _) => { foreach (var (page, _) in open) page.Disappear(); };
         DragEnter += (_, e) => { if (e.Data?.GetDataPresent(DataFormats.FileDrop) == true) e.Effect = DragDropEffects.Copy; };
         DragDrop += (_, e) =>
         {
@@ -129,8 +129,8 @@ sealed class MainWindow : Form
     // A page has the place that the games had, so the window keeps its size.
     void Show(Page page)
     {
-        Control before = open.TryPeek(out var last) ? last : start;
-        open.Push(page);
+        Control before = open.TryPeek(out var last) ? last.Page : start;
+        open.Push((page, ActiveControl));
         page.Appear();
         int edge = LogicalToDeviceUnits(18);
         page.Bounds = Rectangle.Inflate(new Rectangle(Point.Empty, ClientSize), -edge, -edge);
@@ -142,13 +142,13 @@ sealed class MainWindow : Form
 
     void Back()
     {
-        var page = open.Pop();
+        var (page, from) = open.Pop();
         page.Disappear();
-        Control before = open.TryPeek(out var last) ? last : start;
+        Control before = open.TryPeek(out var last) ? last.Page : start;
         before.Visible = true;
         page.Visible = false;
         if (before == start) MinimumSize = Size.Empty;
-        before.SelectNextControl(null, forward: true, tabStopOnly: true, nested: true, wrap: false);
+        ActiveControl = from;
     }
 
     protected override bool ProcessDialogKey(Keys key)

@@ -123,13 +123,17 @@ sealed class PortFolder
             using (var zip = ZipFile.OpenRead(archive)) Unpack(zip, manifest, cancel);
             Compare(manifest, cancel);
 
-            var target = FolderOf(manifest);
-            if (Directory.Exists(target))
-            {
-                DeleteFolder(OldFolder);
-                Patiently(() => Directory.Move(target, OldFolder));
-            }
+            string target = FolderOf(manifest), old = OldFolder;
+            DeleteOld(old);
+            for (int i = 2; Directory.Exists(old); i++) old = $"{OldFolder}-{i}";
+            if (Directory.Exists(target)) Patiently(() => Directory.Move(target, old));
             Patiently(() => Directory.Move(NewFolder, target));
+            foreach (var file in OthersIn(old))
+            {
+                var place = Path.Combine(target, Path.GetRelativePath(old, file));
+                Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+                File.Move(file, place);
+            }
             var before = Before ?? Current;
             Use(manifest, before?.Version == manifest.Version ? null : before, isTest || manifest.IsEarly);
         }
@@ -143,12 +147,11 @@ sealed class PortFolder
 
     public void CheckSpace(long bytes)
     {
-        try
-        {
-            const long reserve = 16 << 20;
-            if (new DriveInfo(Path.GetFullPath(Folder)).AvailableFreeSpace < bytes + reserve) throw Trouble.NoSpace(Folder, bytes + reserve);
-        }
-        catch (ArgumentException) { }  // a folder in the network has no drive; it will say so itself
+        const long reserve = 16 << 20;
+        long free;
+        try { free = new DriveInfo(Path.GetFullPath(Folder)).AvailableFreeSpace; }
+        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return; }  // a folder in the network says so itself
+        if (free < bytes + reserve) throw Trouble.NoSpace(Folder, bytes + reserve);
     }
 
     /// <summary>A version has come to a normal end. If it is the one in use, the one before is not needed any more.</summary>
@@ -183,15 +186,22 @@ sealed class PortFolder
     public void CleanUp()
     {
         DeleteFolder(NewFolder);
-        DeleteFolder(OldFolder);
-        foreach (var version in Folders())
-        {
-            var folder = Path.Combine(Folder, version);
-            if (version == Current?.Version || version == Before?.Version || ManifestOf(version) is not Manifest manifest) continue;
-            // Somebody who has started the program by hand has saved in there. Such a folder is left alone.
-            var known = manifest.Files.Select(f => Path.GetFullPath(f.Path, folder)).Append(Path.Combine(folder, Manifest.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).All(known.Contains)) DeleteFolder(folder);
-        }
+        foreach (var name in Folders())
+            if (name.StartsWith("old") || PortVersion.From(name) is not null && name != Current?.Version && name != Before?.Version) DeleteOld(Path.Combine(Folder, name));
+    }
+
+    // Somebody who has started the program by hand has saves in its folder. Such a folder is left alone.
+    void DeleteOld(string folder)
+    {
+        if (OthersIn(folder).Length == 0) DeleteFolder(folder);
+    }
+
+    // The files in the folder of a version that did not come with it.
+    string[] OthersIn(string folder)
+    {
+        if (!Directory.Exists(folder)) return [];
+        var known = ReadList(folder)?.Files.Select(f => Path.GetFullPath(f.Path, folder)).Append(Path.Combine(folder, Manifest.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
+        return [.. Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(f => !known.Contains(f))];
     }
 
     static void DeleteFolder(string folder)
@@ -200,10 +210,12 @@ sealed class PortFolder
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 
-    Manifest? ManifestOf(string? version)
+    Manifest? ManifestOf(string? version) =>
+        PortVersion.From(version) is not null && ReadList(Path.Combine(Folder, version!)) is Manifest manifest && manifest.Version == version ? manifest : null;
+
+    Manifest? ReadList(string folder)
     {
-        if (PortVersion.From(version) is null) return null;
-        try { return Manifest.Read(File.ReadAllBytes(Path.Combine(Folder, version!, Manifest.FileName)), port) is var manifest && manifest.Version == version ? manifest : null; }
+        try { return Manifest.Read(File.ReadAllBytes(Path.Combine(folder, Manifest.FileName)), port); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Trouble) { return null; }
     }
 

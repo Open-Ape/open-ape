@@ -141,10 +141,10 @@ sealed class Port
     /// <summary>Waits for the end of the game and says what kind of end it was.</summary>
     public async Task<End> EndOfAsync(RunningGame running)
     {
-        await running.Process.WaitForExitAsync();
-        int code = running.Process.ExitCode;
-        var time = running.Process.ExitTime - running.Process.StartTime;
-        running.Process.Dispose();
+        using var process = running.Process;
+        await process.WaitForExitAsync();
+        int code = process.ExitCode;
+        var time = process.ExitTime - process.StartTime;
         if (code == 0) Locked(() => Versions.HasRun(running.Version));
         return code == 0 ? End.Normal : code == 1 && time < TimeSpan.FromMinutes(1) ? End.NotStarted : End.Stopped;
     }
@@ -157,7 +157,8 @@ sealed class Port
             try
             {
                 var logs = PlayerSettings.Logs;
-                return Directory.Exists(logs) ? Directory.GetDirectories(logs).Order(StringComparer.Ordinal).LastOrDefault() ?? logs : null;
+                if (!Directory.Exists(logs)) return null;
+                return Directory.GetDirectories(logs).Where(f => File.Exists(Path.Combine(f, game.Port + ".log"))).Order(StringComparer.Ordinal).LastOrDefault() ?? logs;
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or Trouble) { return null; }
         }
@@ -171,7 +172,8 @@ sealed class Port
     /// <returns>What has happened, in a sentence.</returns>
     public string TakeFolder(string folder)
     {
-        folder = Path.GetFullPath(folder);
+        folder = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder));
+        if (Path.GetFileName(folder).ToLowerInvariant() is "card1" or "card2") folder = Path.GetDirectoryName(folder)!;  // one step too far
         try
         {
             if (File.Exists(Path.Combine(folder, SettingsName)))
