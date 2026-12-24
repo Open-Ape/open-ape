@@ -40,9 +40,11 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 A player has finished the game with it: as Yumi, from a new game through both ends, with every monkey of the stages, in a good
 six hours. Another one has played 19 of the 21 stages as Kei, in almost three hours. The game never stopped for either of them.
 
-Both have a PC with a fast graphics card, so we do not know yet how the game runs on slower ones, and most of the mini games were
-only run by a script. [The whole list](https://github.com/Open-Ape/ae3-port#state) says what was tried and what was not. The
-launcher shows the list that came with your version under *What has been tested*; the one on the page is newer.
+Both have a PC with a fast graphics card. Two more tried version 0.1.1 without one: on the graphics of a Core i5 of the 10th
+generation sound and picture stuttered in cutscenes and menus, and on Intel HD Graphics 620 it was far too slow. The newest
+version, 0.1.2, was made for PCs like these. Most of the mini games were only run by a script.
+[The whole list](https://github.com/Open-Ape/ae3-port#state) says what was tried and what was not. The launcher shows the list
+that came with your version under *What has been tested*; the one on the page can be newer.
 
 If something goes wrong, tell us on [Discord](https://discord.gg/NeUzz78wzC) or in the
 [issues of the port](https://github.com/Open-Ape/ae3-port/issues). A button in the settings opens the folder with the logs.
