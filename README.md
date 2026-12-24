@@ -37,16 +37,18 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 
 ## This is a test version
 
-The game can stop in the middle of a level. Two people have played its first version, 0.1.0. One of them played it for almost two
-hours in one go, through 17 of the 21 stages and four of the eight boss fights, without a stop. But that was on a PC with a fast
-graphics card, so nobody knows yet how it runs on yours. The launcher gets the newest version, and a new one has at first only been
-run by a script. What was tried by a person, what only by a script, and what nobody has tried yet is
-[written down openly](https://github.com/Open-Ape/ae3-port#state), and the launcher shows this list for the version that you have
-under *What has been tested*. If the game stops, a button opens the folder with its log; tell us about it on
-[Discord](https://discord.gg/NeUzz78wzC) or in the [issues of the port](https://github.com/Open-Ape/ae3-port/issues).
+One person has played 19 of the 21 stages and five of the eight boss fights so far, in almost three hours, and the game never
+stopped. That was on a PC with a fast graphics card. A second player has it running on a PC of their own.
 
-On one PC with Windows 11 we know that the launcher itself works: it got the port and started it. Not tried yet: Windows 10, and
-Windows on a processor from ARM.
+Only a script has been through the last two stages and the last three boss fights, and we do not know yet how the game runs on
+slower PCs. [The whole list](https://github.com/Open-Ape/ae3-port#state) says what was tried and what was not. The launcher shows
+the one for the version that you have under *What has been tested*.
+
+If something goes wrong, tell us on [Discord](https://discord.gg/NeUzz78wzC) or in the
+[issues of the port](https://github.com/Open-Ape/ae3-port/issues). A button in the settings opens the folder with the logs.
+
+The launcher itself works on one PC with Windows 11: it got the port, started it and brought it from 0.1.0 to 0.1.1. Not tried
+yet: Windows 10, and Windows on a processor from ARM.
 
 ## Games
 
