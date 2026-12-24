@@ -37,17 +37,17 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 
 ## This is a test version
 
-One person has played 19 of the 21 stages and five of the eight boss fights so far, in almost three hours, and the game never
-stopped. That was on a PC with a fast graphics card. A second player has it running on a PC of their own.
+A player has finished the game with it: as Yumi, from a new game through both ends, with every monkey of the stages, in a good
+six hours. Another one has played 19 of the 21 stages as Kei, in almost three hours. The game never stopped for either of them.
 
-Only a script has been through the last two stages and the last three boss fights, and we do not know yet how the game runs on
-slower PCs. [The whole list](https://github.com/Open-Ape/ae3-port#state) says what was tried and what was not. The launcher shows
-the one for the version that you have under *What has been tested*.
+Both have a PC with a fast graphics card, so we do not know yet how the game runs on slower ones, and most of the mini games were
+only run by a script. [The whole list](https://github.com/Open-Ape/ae3-port#state) says what was tried and what was not. The
+launcher shows the list that came with your version under *What has been tested*; the one on the page is newer.
 
 If something goes wrong, tell us on [Discord](https://discord.gg/NeUzz78wzC) or in the
 [issues of the port](https://github.com/Open-Ape/ae3-port/issues). A button in the settings opens the folder with the logs.
 
-The launcher itself works on one PC with Windows 11: it got the port, started it and brought it from 0.1.0 to 0.1.1. Not tried
+The launcher itself works on two PCs with Windows 11: it got the port, started it and brought it from 0.1.0 to 0.1.1. Not tried
 yet: Windows 10, and Windows on a processor from ARM.
 
 ## Games
