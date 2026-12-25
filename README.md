@@ -38,7 +38,7 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 ## This is a test version
 
 A player has finished the game with it: as Yumi, from a new game through both ends, with every monkey of the stages, in a good
-six hours. Another one has played 19 of the 21 stages as Kei, in almost three hours. The game never stopped for either of them.
+six hours. Another one has finished the story as Kei, in a good four hours. The game never stopped for either of them.
 
 Both have a PC with a fast graphics card. Two more tried version 0.1.1 without one: on the graphics of a Core i5 of the 10th
 generation sound and picture stuttered in cutscenes and menus, and on Intel HD Graphics 620 it was far too slow. The newest
