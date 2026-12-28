@@ -26,7 +26,7 @@ sealed record Game(string Name, string Page, string Repository, Disc[] Discs)
     public string NamesFor(Manifest? port)
     {
         const string end = " version";
-        var names = Discs.Where(d => d.RunsWith(port) == Runs.Now).Select(d => d.Name).Distinct().ToArray();
+        var names = Discs.Where(d => d.RunsWith(port) == Runs.Now).DistinctBy(d => d.Boot).Select(d => d.Name).ToArray();
         if (names.Length < 2) return names.FirstOrDefault() ?? First.Name;
         if (names.All(n => n.EndsWith(end))) names = [.. names[..^1].Select(n => n[..^end.Length]), names[^1]];
         return $"{string.Join(", ", names[..^1])} or {names[^1]}";

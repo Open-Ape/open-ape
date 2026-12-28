@@ -19,6 +19,7 @@ static class TinyDisc
     public static readonly byte[] JapaneseProgram = Enumerable.Range(0, 3000).Select(i => (byte)(i * 17)).ToArray();
 
     public static readonly byte[] American = Make("SCUS_000.01", ShopProgram);
+    public static readonly byte[] Undub = [.. American, .. new byte[Sector]];
     public static readonly byte[] European = Make("SCES_000.02", EuropeanProgram);
     public static readonly byte[] Japanese = Make("SCPS_000.04", JapaneseProgram);
     public static readonly byte[] Beta = Make("SCES_000.02", BetaProgram);
@@ -31,6 +32,7 @@ static class TinyDisc
         Entry("Japanese version", Runs.Now, "SCPS_000.04", Japanese, JapaneseProgram),
         Entry("European beta", Runs.Never, "SCES_000.02", Beta, null),
         Entry("Japanese demo", Runs.Never, "PCPX_000.03", Demo, null),
+        Entry("American version with Japanese voices", Runs.Now, "SCUS_000.01", Undub, ShopProgram),
     ]);
 
     static Disc Entry(string name, Runs runs, string boot, byte[] image, byte[]? program) => new(name, runs, boot, image.Length,

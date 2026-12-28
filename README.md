@@ -22,7 +22,8 @@ date and starts it.
 1. **[Download](https://github.com/Open-Ape/open-ape/releases)** the file `open-ape-…-windows-x64.zip`, unpack it into any
    folder and start `Open-Ape.exe`.
 2. **Choose the image of your disc**, an `.iso` file. It can be the American, the European or the Japanese version. A PC with a DVD
-   drive can make one from the disc.
+   drive can make one from the disc. Open-Ape also recognises the US undub with Japanese voices
+   (2,187,141,120 bytes). It checks the entire image, so other patches or rebuilds may give a different result.
 3. Press **Get Ape Escape 3**, and when it is there, **Play**.
 
 <p align="center"><img src="docs/images/launcher.png" alt="The launcher has recognized the American version of Ape Escape 3 and is ready to play" width="722"></p>

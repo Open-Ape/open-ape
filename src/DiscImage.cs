@@ -60,8 +60,10 @@ sealed record DiscImage(string FilePath, DiscState State)
             if (sameName.All(d => d.Runs == Runs.Never)) return image with { State = DiscState.NotForPlay };
             if (Load(file, Find(root, boot), ProgramLimit) is not byte[] program) return image;
             var sum = Convert.ToHexStringLower(SHA1.HashData(program));
-            var disc = sameName.FirstOrDefault(d => d.ProgramSha1 == sum) ?? sameName.FirstOrDefault(d => d.ProgramSha1 is null);
-            return disc?.Size == image.Size ? image with { Disc = disc, State = DiscState.Recognised } : image;
+            // The US undub keeps the retail program but rebuilds the disc at a different size.
+            var sameSize = sameName.Where(d => d.Size == image.Size);
+            var disc = sameSize.FirstOrDefault(d => d.ProgramSha1 == sum) ?? sameSize.FirstOrDefault(d => d.ProgramSha1 is null);
+            return disc is null ? image : image with { Disc = disc, State = DiscState.Recognised };
         }
         catch (Exception e) when (StateFor(e) is DiscState state)
         {
@@ -94,7 +96,7 @@ sealed record DiscImage(string FilePath, DiscState State)
     }
 
     /// <summary>Decides by the sum of the whole file. MD5, because disc databases list it for every version.</summary>
-    public DiscImage Judge(string md5) => Game!.Discs.FirstOrDefault(d => d.Md5 == md5) is Disc disc
+    public DiscImage Judge(string md5) => Game!.Discs.FirstOrDefault(d => d.Boot == Disc!.Boot && d.Size == Size && d.Md5 == md5) is Disc disc
         ? this with { Md5 = md5, Disc = disc, State = disc.Runs == Runs.Never ? DiscState.NotForPlay : DiscState.Complete }
         : this with { Md5 = md5, Disc = Game.Discs.First(d => d.Boot == Disc!.Boot), State = DiscState.Damaged };
 

@@ -49,6 +49,16 @@ public sealed class DiscImageTests
     }
 
     [TestMethod]
+    public void TheUndubStillNeedsTheRetailProgramAndItsOwnFullChecksum()
+    {
+        var image = Read(Save(TinyDisc.Undub));
+        Assert.AreEqual(DiscState.Damaged, image.Judge(TinyDisc.Game.First.Md5).State);
+        Assert.AreEqual(DiscState.Damaged, Check(Read(Save(Changed(TinyDisc.Undub, TinyDisc.Undub.Length - 1, 1)))).State);
+        Assert.AreEqual(DiscState.Damaged, Read(Save(Changed(TinyDisc.Undub, TinyDisc.Program, 1))).State);
+        Assert.AreEqual(DiscState.Damaged, Read(Save(TinyDisc.Undub[..^1])).State);
+    }
+
+    [TestMethod]
     public void RelativePathsAreMadeComplete()
     {
         var path = Save(TinyDisc.American);

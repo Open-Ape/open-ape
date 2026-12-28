@@ -53,6 +53,25 @@ public sealed class WholeWayTests
     }
 
     [TestMethod]
+    public void TheAmericanUndubPlaysWithTheAmericanPort()
+    {
+        File.WriteAllBytes(DiscPath, TinyDisc.Undub);
+        server.Publish(new TinyPort("0.1.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("Choose the .iso file made from your own Example disc.");
+            hand.Drop(DiscPath);
+            await hand.Sees("This is the American version with Japanese voices, and the copy is complete.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            hand.Press("Play");
+            CollectionAssert.AreEqual(new[] { "--disc", DiscPath }, (await Started())[^2..]);
+            End(0);
+            await hand.Sees("Ready to play.");
+        });
+    }
+
+    [TestMethod]
     public void FirstTimeAndSecondTime()
     {
         var port = new TinyPort("0.1.0");

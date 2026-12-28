@@ -101,7 +101,11 @@ public sealed class LauncherTests
     public void LauncherKnowsTheThreeVersionsOfApeEscape3()
     {
         var game = Game.All[0];
-        CollectionAssert.AreEqual(new[] { "SCUS_975.01", "SCES_536.42", "SCPS_150.96" }, game.Discs.Where(d => d.Runs == Runs.Now).Select(d => d.Boot).ToArray());
+        var playable = game.Discs.Where(d => d.Runs == Runs.Now);
+        CollectionAssert.AreEqual(new[] { "SCUS_975.01", "SCES_536.42", "SCPS_150.96" }, playable.Select(d => d.Boot).Distinct().ToArray());
+        var undub = playable.Single(d => d.Name == "American version with Japanese voices");
+        Assert.AreEqual((game.First.Boot, game.First.ProgramSha1), (undub.Boot, undub.ProgramSha1));
+        Assert.AreEqual("American, European or Japanese version", game.NamesFor(null));
         Assert.AreEqual("European version", RegionalContent.In(game, RegionalContent.European)?.Name);
         Assert.AreEqual("Japanese version", RegionalContent.In(game, RegionalContent.Japanese)?.Name);
     }

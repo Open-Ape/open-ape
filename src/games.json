@@ -29,6 +29,14 @@
         "programSha1": "07a3711c8a7785b663c6094ffe32371ee659410e"
       },
       {
+        "name": "American version with Japanese voices",
+        "runs": "now",
+        "boot": "SCUS_975.01",
+        "size": 2187141120,
+        "md5": "1db144bc082f8096dd9910f0cc98b24f",
+        "programSha1": "475f5225b1be4890e114063ece0578baa3dce89d"
+      },
+      {
         "name": "European beta",
         "runs": "never",
         "boot": "SCES_536.42",
