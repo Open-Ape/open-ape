@@ -10,7 +10,7 @@ namespace OpenApe.Tests;
 static class HiddenDesktop
 {
     /// <summary>Shows the window, does what the script says on the window's own thread, and closes it.</summary>
-    public static void Run(Func<Form> make, Func<Form, Task> script, SystemColorMode colors = SystemColorMode.Dark)
+    public static void Run(Func<Form> make, Func<Form, Task> script, SystemColorMode colors = SystemColorMode.Dark, bool dpi96 = false)
     {
         Exception? failure = null;
         var thread = new Thread(() =>
@@ -24,10 +24,17 @@ static class HiddenDesktop
                 if (desktop == 0 || !SetThreadDesktop(desktop)) throw new Win32Exception();
                 Thread.CurrentThread.SetApartmentState(ApartmentState.Unknown);
                 Thread.CurrentThread.SetApartmentState(ApartmentState.STA);
-                Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                Application.SetHighDpiMode(dpi96 ? HighDpiMode.DpiUnaware : HighDpiMode.PerMonitorV2);
+                if (dpi96) Assert.AreNotEqual((nint)0, SetThreadDpiAwarenessContext(-1));
                 Application.EnableVisualStyles();
                 Application.SetColorMode(colors);
                 using var window = make();
+                if (window is MainWindow launcher)
+                {
+                    // No real device, even if the owner has one connected on the visible desktop.
+                    launcher.Pads.Local = () => [];
+                    launcher.Pads.InFront = () => launcher.ContainsFocus && launcher.Enabled;
+                }
                 window.Shown += async (_, _) =>
                 {
                     try { await script(window); }
@@ -49,6 +56,9 @@ static class HiddenDesktop
 
     [DllImport("user32", SetLastError = true)]
     static extern bool SetThreadDesktop(nint desktop);
+
+    [DllImport("user32")]
+    static extern nint SetThreadDpiAwarenessContext(nint context);
 
     [DllImport("user32")]
     static extern bool CloseDesktop(nint desktop);

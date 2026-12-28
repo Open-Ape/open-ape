@@ -342,7 +342,7 @@ public sealed class WholeWayTests
             foreach (var (text, section, name) in new[]
             {
                 ("Steady the camera on stage entry", "game", "steady_intro"), ("Shorten pauses in the Space Station", "game", "quick_station"),
-                ("Shorten waits in hub and seaside (trial)", "game", "quick_transitions"), ("Keep Kei’s jacket off his knees (trial)", "picture", "kei_jacket"),
+                ("Shorten waits in hub and seaside (trial)", "game", "quick_transitions"), ("Lift Kei’s jacket (trial)", "picture", "kei_jacket"),
             })
             {
                 hand.Tick(text);
@@ -350,7 +350,7 @@ public sealed class WholeWayTests
             }
             hand.Press("Back");
             hand.Follow("Settings");
-            hand.Tick("Keep Kei’s jacket off his knees (trial)");
+            hand.Tick("Lift Kei’s jacket (trial)");
             Assert.AreEqual("no", settings.Get("picture", "kei_jacket"));
             Assert.AreEqual("yes", settings.Get("game", "steady_intro"));
 
@@ -375,7 +375,7 @@ public sealed class WholeWayTests
             await hand.Sees("Ready to play.");
             hand.Follow("Settings");
             hand.Press("Regional content…");
-            await hand.Sees("The game reads this when it starts.");
+            await hand.Sees("Changes apply the next time you play.");
             var file = Path.Combine(Player, TinyPort.SettingsName);
             hand.Choose("Monkey in the secret room", "Ape Ratchet (European disc)");
             await hand.Sees("This comes from the European disc. Choose your image of it first.");
@@ -385,19 +385,21 @@ public sealed class WholeWayTests
             string iso = Path.Combine(home, "Europe #1.iso");
             File.WriteAllBytes(iso, TinyDisc.European);
             var page = hand.Card.SettingsPage.Regional;
-            page.TakeDisc(RegionalContent.European, iso);
+            var reading = page.TakeDiscAsync(RegionalContent.European, iso);
+            Assert.IsFalse(File.Exists(file), "The page must yield to input during the disc read.");
+            await reading;
             await hand.Sees(iso, "The European disc can be used now. Choose below what the game takes from it.");
-            page.TakeDisc(RegionalContent.European, DiscPath);
-            await hand.Sees(iso, "This is not a complete image of the European version of Example. Nothing was changed.");
+            await page.TakeDiscAsync(RegionalContent.European, DiscPath);
+            await hand.Sees(iso, "This is the American version. Choose a complete image of the European version. Nothing was changed.");
             hand.Drop(DiscPath);
-            await hand.Sees(iso, "This is not a complete image of the European or the Japanese version of Example. Nothing was changed.");
+            await hand.Sees(iso, "This is the American version. Choose a complete image of the European or the Japanese version. Nothing was changed.");
             var settings = new PortSettings(file, null);
             Assert.AreEqual(iso, settings.Get("game", "pal_disc"));
             hand.Choose("Monkey in the secret room", "Ape Ratchet (European disc)");
             hand.Choose("Phone calls and conversations", "French (European disc)");
             hand.Choose("Voices of the characters", "British English (European disc)");
             hand.Choose("Names and notes of the monkeys", "German (European disc)");
-            await hand.Sees("Saved. The game reads this when it starts.");
+            await hand.Sees("Saved. Changes apply the next time you play.");
             hand.Tick("Japanese costumes for four monkeys: numbers 16, 37, 43 and 307 (Japanese disc)");
             await hand.Sees("This comes from the Japanese disc. Choose your image of it first.");
             string Now(string key) => settings.Get("game", key)!;
@@ -418,7 +420,7 @@ public sealed class WholeWayTests
             hand.Press("Regional content…");
             Assert.AreEqual("French (European disc)", hand.Chosen("Phone calls and conversations"));
             hand.Press("Use only the American disc");
-            await hand.Sees("Everything comes from the American disc again. Your other images stay in the list.");
+            await hand.Sees("Voices, texts and all other choices here come from the American disc again. Your other images stay in the list.");
             Assert.AreEqual("no us us us us us", $"{Now("jp_costumes")} {Now("ratchet")} {Now("dialogue")} {Now("voices")} {Now("monkey_text")} {Now("tape30")}");
             Assert.AreEqual((iso, japan), (Now("pal_disc"), Now("jp_disc")));
             hand.Press("Back");
@@ -447,7 +449,7 @@ public sealed class WholeWayTests
             hand.Press("Regional content…");
             await hand.Sees(sentence);
             Assert.IsEmpty(hand.All<ComboBox>());
-            hand.DoesNotSee("The game reads this when it starts.");
+            hand.DoesNotSee("Changes apply the next time you play.");
             hand.Press("Back");
             hand.Press("Back");
             await Task.Delay(200);
@@ -460,9 +462,11 @@ public sealed class WholeWayTests
     }
 
     [TestMethod]
-    public void SecondDiscThatIsGoneIsNamedBeforeTheStart()
+    [DataRow("0.1.3", false)]
+    [DataRow("0.1.4", true)]
+    public void SecondDiscThatIsGoneIsNamedBeforeTheStart(string version, bool supportsOverride)
     {
-        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        server.Publish(TinyPort.ForAllDiscs(version));
         string iso = Path.Combine(home, "Europe.iso"), file = Path.Combine(Player, TinyPort.SettingsName), once = Path.Combine(Player, "example-port (this time).ini");
         File.WriteAllBytes(iso, TinyDisc.European);
         Directory.CreateDirectory(Player);
@@ -470,7 +474,7 @@ public sealed class WholeWayTests
         File.WriteAllText(file, own);
         InWindow(async hand =>
         {
-            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            await hand.Sees($"Version {version} of 23 December 2026, a test version.");
             hand.Press("Get Example (1 MB)");
             await hand.Sees("Ready to play.");
             await Task.Delay(200);
@@ -500,15 +504,30 @@ public sealed class WholeWayTests
             await hand.Sees("The game has stopped by itself. The image of your European disc cannot be found. Choose it again to go on from there, or play without it from your last save.",
                 "Play with American content", "Choose again");
             hand.Press("Play with American content");
-            CollectionAssert.Contains(await Started(), once);
+            var arguments = await Started();
+            var used = arguments[Array.IndexOf(arguments, "--settings") + 1];
+            new PortSettings(used, null).Set("sound", "volume", "44");
             End(0);
             await hand.Sees(gone, "Play with American content");
             hand.DoesNotSee("Ready to play.");
             hand.Press("Play with American content");
-            CollectionAssert.Contains(await Started(), once);
-            Assert.AreEqual(own.Replace("voices = fr", "voices = us"), File.ReadAllText(once));
+            var again = await Started();
+            string? temporary = File.Exists(once) ? File.ReadAllText(once) : null;
             End(0);
             await hand.Sees(gone);
+            if (supportsOverride)
+            {
+                own = own.Replace("volume = 11", "volume = 44");
+                Assert.AreEqual(own, File.ReadAllText(file));
+                Assert.AreEqual(file, used);
+                CollectionAssert.AreEqual(new[] { "--regional", "off" }, again[^2..]);
+                Assert.IsNull(temporary);
+            }
+            else
+            {
+                CollectionAssert.Contains(again, once);
+                Assert.AreEqual(own.Replace("voices = fr", "voices = us"), temporary);
+            }
             Assert.AreEqual(own, File.ReadAllText(file));
             for (int tries = 0; File.Exists(once) && tries < 100; tries++) await Task.Delay(20);
             Assert.IsFalse(File.Exists(once));
@@ -516,7 +535,7 @@ public sealed class WholeWayTests
             // The button beside it leads to the page where it can be chosen again.
             hand.Press("Choose again");
             await hand.Sees("The image of your European disc cannot be found.");
-            hand.Card.SettingsPage.Regional.TakeDisc(RegionalContent.European, iso + ".away");
+            await hand.Card.SettingsPage.Regional.TakeDiscAsync(RegionalContent.European, iso + ".away");
             hand.Press("Back");
             await hand.Sees("Ready to play.", "Play");
             File.WriteAllBytes(iso + ".away", [1, 2, 3]);
@@ -530,10 +549,11 @@ public sealed class WholeWayTests
     {
         server.Publish(TinyPort.ForAllDiscs("0.2.0"));
         Directory.CreateDirectory(Player);
-        // An address that is only for examples. Most PCs try to reach it for about 20 seconds.
-        File.WriteAllText(Path.Combine(Player, TinyPort.SettingsName), "[game]\njp_disc = \\\\192.0.2.31\\discs\\Japan.iso\nvoices = jp\n");
+        File.WriteAllText(Path.Combine(Player, TinyPort.SettingsName), "[game]\njp_disc = Japan.iso\nvoices = jp\n");
+        var drive = new TaskCompletionSource<LostDisc?>(TaskCreationOptions.RunContinuationsAsynchronously);
         InWindow(async hand =>
         {
+            hand.Card.Port.LookForDisc = (_, _) => drive.Task;
             await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
             hand.Press("Get Example (1 MB)");
             await hand.Sees("Settings", "What has been tested");  // the port is there
@@ -546,6 +566,7 @@ public sealed class WholeWayTests
             hand.Press("Back");
             hand.Press("Back");
             Assert.IsTrue(time.Elapsed < TimeSpan.FromSeconds(5), $"{time.Elapsed}");
+            drive.SetResult(null);
         }, DiscPath);
     }
 
@@ -562,7 +583,7 @@ public sealed class WholeWayTests
             await hand.Sees("Ready to play.");
 
             hand.Follow("Settings");
-            await hand.Sees("The game reads this when it starts.");
+            await hand.Sees("Changes apply the next time you play.");
             Assert.IsFalse(File.Exists(file), "looking changes nothing");
             hand.Tick("Full screen");
             Assert.AreEqual(Changed(("full_screen = no", "full_screen = yes")), File.ReadAllText(file));
@@ -587,7 +608,7 @@ public sealed class WholeWayTests
             await hand.Sees("The port does not know this key. Press another one, or Esc.");
             hand.Type(Keys.Escape);
             hand.Type(Keys.Escape);
-            await hand.Sees("The game reads this when it starts.");
+            await hand.Sees("Changes apply the next time you play.");
             hand.Type(Keys.Escape);
             await hand.Sees("Ready to play.");
         }, DiscPath);

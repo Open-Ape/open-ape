@@ -9,7 +9,16 @@ sealed class Hand(Form window)
 {
     public Form Window => window;
 
-    public GameCard Card => window.Controls.OfType<TableLayoutPanel>().SelectMany(Below).OfType<GameCard>().First();
+    public void Capture(string variable, string name)
+    {
+        if (Environment.GetEnvironmentVariable(variable) is not string folder) return;
+        Directory.CreateDirectory(folder);
+        using var picture = new Bitmap(window.Width, window.Height);
+        window.DrawToBitmap(picture, new Rectangle(Point.Empty, picture.Size));
+        picture.Save(Path.Combine(folder, name + ".png"), System.Drawing.Imaging.ImageFormat.Png);
+    }
+
+    public GameCard Card => Below(window).OfType<GameCard>().First();
 
     public Control? Focused { get { Control? now = window; while (now is ContainerControl { ActiveControl: Control inner }) now = inner; return now == window ? null : now; } }
 
@@ -73,8 +82,18 @@ sealed class Hand(Form window)
         SendMessageW(target.Handle, 0x101, (nint)key, unchecked((nint)0xC0000001));
     }
 
-    public void Drop(string file) =>
-        Call(window, "OnDragDrop", new DragEventArgs(new DataObject(DataFormats.FileDrop, new[] { file }), 0, 0, 0, DragDropEffects.Copy, DragDropEffects.Copy));
+    /// <summary>One notch towards the player, with the pointer over this control.</summary>
+    public static void TurnWheel(Control under) => SendMessageW(under.Handle, 0x20A, -120 << 16, 0);
+
+    public static void Click(Control on, int x, int y)
+    {
+        nint at = (y << 16) | x;
+        SendMessageW(on.Handle, 0x201, 1, at);
+        SendMessageW(on.Handle, 0x202, 0, at);
+    }
+
+    public void Drop(params string[] files) =>
+        Call(window, "OnDragDrop", new DragEventArgs(new DataObject(DataFormats.FileDrop, files), 0, 0, 0, DragDropEffects.Copy, DragDropEffects.Copy));
 
     static object? Call(Control control, string method, object argument) =>
         typeof(Control).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(control, [argument]);

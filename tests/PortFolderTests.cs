@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -243,7 +244,7 @@ public sealed class PortFolderTests
     {
         // No drive has so much, and nothing is written before that is clear.
         var big = new TinyPort("0.2.0");
-        var trouble = Assert.ThrowsExactly<Trouble>(() => Fresh.CheckSpace(1L << 60));
+        var trouble = Assert.ThrowsExactly<Trouble>(() => Files.CheckSpace(root, 1L << 60));
         StringAssert.StartsWith(trouble.Message, "There is not enough space on drive ");
         StringAssert.EndsWith(trouble.Advice, " MB. Make some space, then try again.");
         // The drive can also fill up on the way. Windows then says one of these.
@@ -342,5 +343,148 @@ public sealed class PortFolderTests
             Assert.EndsWith(".", trouble.Advice);
             Assert.DoesNotContain("..", trouble.Message);
         }
+    }
+
+    [TestMethod]
+    public void AModBesideTheProgramGoesAlongInBothDirections()
+    {
+        byte[] shipped = "from the port"u8.ToArray();
+        string Mod(string version, string id) => Path.Combine(Folder, version, "mods", id, "mod.json");
+        void Put(string version, string id)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Mod(version, id))!);
+            File.WriteAllText(Mod(version, id), "mine");
+        }
+        Install(new TinyPort("0.3.0", more: new() { ["mods/old/mod.json"] = shipped }));
+        Put("0.3.0", "by-hand");
+        Put("0.3.0", "new");
+        Install(new TinyPort("0.4.0", more: new() { ["mods/new/mod.json"] = shipped }));
+        Assert.AreEqual("mine", File.ReadAllText(Mod("0.4.0", "by-hand")));
+        Assert.AreEqual("from the port", File.ReadAllText(Mod("0.4.0", "new")));
+        Assert.IsFalse(File.Exists(Mod("0.4.0", "old")), "that version has it no more");
+        Put("0.4.0", "later");
+        Fresh.GoBack();
+        Assert.AreEqual("0.3.0", Fresh.Current!.Version);
+        Assert.AreEqual("mine", File.ReadAllText(Mod("0.3.0", "by-hand")));
+        Assert.AreEqual("mine", File.ReadAllText(Mod("0.3.0", "new")));
+        Assert.AreEqual("mine", File.ReadAllText(Mod("0.4.0", "later")), "nobody else has this one, so its folder stays");
+
+        // Nothing holds the old version back if all of it went along.
+        Install(new TinyPort("0.5.0"));
+        Fresh.HasRun("0.5.0");
+        Assert.AreEqual("mine", File.ReadAllText(Mod("0.5.0", "by-hand")));
+        Assert.IsFalse(Directory.Exists(Path.Combine(Folder, "0.3.0")));
+    }
+
+    [TestMethod]
+    public void AShippedModThatSomebodyHasEditedStaysWithItsVersion()
+    {
+        Install(new TinyPort("0.3.0", more: new() { ["mods/included/mod.json"] = "from the port"u8.ToArray() }));
+        string edited = Path.Combine(Folder, "0.3.0", "mods", "included", "mod.json");
+        File.WriteAllText(edited, "edited by hand");
+        Install(new TinyPort("0.4.0"));
+        Fresh.HasRun("0.4.0");
+        Assert.AreEqual("edited by hand", File.ReadAllText(edited));
+    }
+
+    [TestMethod]
+    public void AVersionThatWasBeingReplacedByItselfComesBack()
+    {
+        Install(new TinyPort("0.1.0"));
+        Install(new TinyPort("0.2.0"));
+        // The launcher was closed between the two renames.
+        Directory.Move(Path.Combine(Folder, "0.2.0"), Path.Combine(Folder, "old-2"));
+        Directory.CreateDirectory(Path.Combine(Folder, "new"));
+        var versions = Fresh;
+        versions.CleanUp();
+        Assert.AreEqual("0.2.0", versions.Current!.Version);
+        Assert.IsNull(versions.Missing);
+        CollectionAssert.AreEqual(new[] { "0.1.0", "0.2.0" }, Folders);
+
+        // Or right after them, when things that somebody has put beside the program had not gone along yet.
+        string kept = Path.Combine(Folder, "old"), now = Path.Combine(Folder, "0.2.0"), mod = Path.Combine("mods", "by-hand", "mod.json");
+        Directory.Move(now, kept);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(kept, mod))!);
+        File.WriteAllText(Path.Combine(kept, mod), "mine");
+        File.WriteAllText(Path.Combine(kept, "save"), "hours of work");
+        ZipFile.ExtractToDirectory(Archive(new TinyPort("0.2.0")), now);
+        Fresh.CleanUp();
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(now, mod)));
+        Assert.AreEqual("hours of work", File.ReadAllText(Path.Combine(now, "save")));
+        CollectionAssert.AreEqual(new[] { "0.1.0", "0.2.0" }, Folders);
+    }
+
+    [TestMethod]
+    public void RepairUsesTheNewListOfBundledModsEvenDuringRecovery()
+    {
+        Install(new TinyPort("0.1.4"));
+        string mods = Path.Combine(Folder, "0.1.4", "mods");
+        foreach (string id in new[] { "sample", "mine" })
+            File.WriteAllText(Path.Combine(Directory.CreateDirectory(Path.Combine(mods, id)).FullName, "personal.txt"), id);
+
+        Install(new TinyPort("0.1.4", more: new() { ["mods/sample/mod.json"] = "bundled"u8.ToArray() }));
+        Fresh.CleanUp();
+        Assert.IsFalse(File.Exists(Path.Combine(mods, "sample", "personal.txt")));
+        Assert.AreEqual("sample", File.ReadAllText(Path.Combine(Folder, "old", "mods", "sample", "personal.txt")));
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(mods, "mine", "personal.txt")));
+    }
+
+    [TestMethod]
+    public void InstallationRequiresEmptyStagingBeforeExtraction()
+    {
+        var active = Install(new TinyPort("0.1.3"));
+        var update = new TinyPort("0.1.4");
+        string stage = Directory.CreateDirectory(Path.Combine(Folder, "new")).FullName;
+        using (File.Create(Path.Combine(stage, "partial.txt")))
+        {
+            Assert.ThrowsExactly<Trouble>(() => Install(update));
+            Assert.IsFalse(File.Exists(Path.Combine(stage, Path.GetFileName(active.Program))));
+            Assert.IsTrue(File.Exists(active.Program));
+            Assert.AreEqual("0.1.3", Fresh.Current!.Version);
+        }
+        Install(update);
+        Assert.IsFalse(File.Exists(Path.Combine(Folder, "0.1.4", "partial.txt")));
+    }
+
+    [TestMethod]
+    public void CleanupFromAnotherWindowKeepsTheCurrentAndPreviousBuild()
+    {
+        var first = Install(new TinyPort("0.1.3"));
+        string previous = first.Program;
+        var second = Install(new TinyPort("0.1.4"));
+        using (first.Lock()) first.CleanUp();
+        Assert.IsTrue(File.Exists(second.Program));
+        Assert.IsTrue(File.Exists(previous));
+        Assert.AreEqual("0.1.4", first.Current!.Version);
+        Assert.AreEqual("0.1.3", first.Before!.Version);
+    }
+
+    [TestMethod]
+    public void APlayersFilesNeverBecomePartOfABundledModOrDisappearWithAVersion()
+    {
+        var release = new TinyPort("0.3.0", more: new() { ["mods/included/mod.json"] = "from the port"u8.ToArray() });
+        Install(release);
+        string installed = Path.Combine(Folder, release.Version);
+        string own = Path.Combine(installed, "mods", "other");
+        Directory.CreateDirectory(own);
+        File.WriteAllText(Path.Combine(own, "mod.json"), "mine");
+        File.WriteAllText(Path.Combine(installed, "mods", "list.json"), "my choices");
+        string changed = Path.Combine(installed, "mods", "included", "mod.json");
+        File.WriteAllText(changed, "edited by hand");
+        File.WriteAllText(Path.Combine(installed, "mods", "included", "other.o"), "also mine");
+        Install(release);
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(own, "mod.json")));
+        Assert.AreEqual("my choices", File.ReadAllText(Path.Combine(installed, "mods", "list.json")));
+        Assert.AreEqual("from the port", File.ReadAllText(changed));
+        Assert.IsFalse(File.Exists(Path.Combine(installed, "mods", "included", "other.o")));
+        Install(new TinyPort("0.4.0"));
+        Fresh.GoBack();
+        Install(new TinyPort("0.4.0"));
+        Fresh.HasRun("0.4.0");
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(own, "mod.json")));
+        Assert.AreEqual("my choices", File.ReadAllText(Path.Combine(installed, "mods", "list.json")));
+        string retained = Directory.GetDirectories(Folder, "old*").Single();
+        Assert.AreEqual("edited by hand", File.ReadAllText(Path.Combine(retained, "mods", "included", "mod.json")));
+        Assert.AreEqual("also mine", File.ReadAllText(Path.Combine(retained, "mods", "included", "other.o")));
     }
 }

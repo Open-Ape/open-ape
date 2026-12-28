@@ -1,7 +1,7 @@
 namespace OpenApe;
 
 /// <summary>The settings of a port that a player may want to change. Each change is one line in the port's settings file, at once.</summary>
-sealed class SettingsPage : Page
+sealed class SettingsPage : ScrollingPage
 {
     readonly Game game;
     readonly Port port;
@@ -11,6 +11,14 @@ sealed class SettingsPage : Page
     Action saveVolume = () => { };
     bool isShowing;  // what stands in the file: nobody has changed anything
 
+    // A version that lists its settings has pages of its own for the picture and the controls. The others keep what stands here.
+    readonly Button picture = TextButton("P&icture…"), controls = TextButton("&Controls…"), keys = TextButton("Change the &keys…");
+    readonly List<Control> forOthers = [];
+    bool hasPages;
+    string program = "";  // the one that is asked
+    CancellationTokenSource asking = new();
+    Task<SettingList?> answer = Task.FromResult<SettingList?>(null);
+
     public SettingsPage(Game game, Port port, Settings settings) : base($"Settings of {game.Name}")
     {
         (this.game, this.port) = (game, port);
@@ -18,11 +26,15 @@ sealed class SettingsPage : Page
         Regional = new RegionalPage(game, port);
 
         Heading(left, "Picture");
+        picture.Click += (_, _) => Open(Picture);
+        Whole(left, picture);
+        int first = left.Controls.Count;
         Tick(left, "&Full screen", "picture", "full_screen");
         Choice("&Window size", "picture", "width", Sizes);
         Choice("&Detail", "picture", "scale", Details);
         Choice("Graphics card", "picture", "card", Cards);
         Tick(left, "S&how the speed in the title", "picture", "show_speed");
+        forOthers.AddRange(left.Controls.Cast<Control>().Skip(first));
         Heading(left, "Sound");
         Volume();
         Tick(left, "&No sound", "sound", "mute");
@@ -31,7 +43,7 @@ sealed class SettingsPage : Page
         Tick(left, "Steady the camera on stage &entry", "game", "steady_intro", installed: true);
         Tick(left, "Shorten pauses in the Space &Station", "game", "quick_station", installed: true);
         Tick(left, "Shorten waits in h&ub and seaside (trial)", "game", "quick_transitions", installed: true);
-        Tick(left, "Keep Kei’s &jacket off his knees (trial)", "picture", "kei_jacket", installed: true);
+        Tick(left, "Lift Kei’s &jacket (trial)", "picture", "kei_jacket", installed: true);
         // The correction knows Kei by the parts of his model, and the Japanese disc has another model of him.
         var onlyTwo = new Label { Text = "The jacket stays as it is with the Japanese disc.", AutoSize = true, Margin = new Padding(19, 0, 0, 2) };
         Whole(left, onlyTwo);
@@ -39,10 +51,11 @@ sealed class SettingsPage : Page
         showAll.Add(() => fixes.Visible = Installed("picture", "kei_jacket") || new[] { "steady_intro", "quick_station", "quick_transitions" }.Any(name => Installed("game", name)));
 
         Heading(right, "Controller and keyboard");
-        Tick(right, "&Controller also works in the background", "controllers", "in_background");
-        var change = TextButton("Change the &keys…");
-        change.Click += (_, _) => Go(Keys);
-        Whole(right, change);
+        controls.Click += (_, _) => Open(Bindings);
+        Whole(right, controls);
+        forOthers.Add(Tick(right, "&Controller also works in the background", "controllers", "in_background"));
+        keys.Click += (_, _) => Go(Keys);
+        Whole(right, keys);
         var content = Heading(right, "Voices and texts");
         var regional = TextButton("&Regional content…");
         regional.Click += (_, _) => Go(Regional);
@@ -66,26 +79,87 @@ sealed class SettingsPage : Page
         both.Dock = DockStyle.Top;
         both.Controls.Add(left, 0, 0);
         both.Controls.Add(right, 1, 0);
-        var view = new Panel { AutoScroll = true, Margin = Padding.Empty };
+        // When two columns leave no room for the volume slider, put the second one below the first.
+        void Arrange()
+        {
+            bool narrow = view.ClientSize.Width < Font.Height * 30;
+            both.SuspendLayout();
+            both.SetColumnSpan(left, narrow ? 2 : 1);
+            both.SetCellPosition(right, narrow ? new(0, 1) : new(1, 0));
+            both.SetColumnSpan(right, narrow ? 2 : 1);
+            right.Margin = narrow ? new Padding(0, LogicalToDeviceUnits(12), 0, 0) : Padding.Empty;
+            both.ResumeLayout();
+            FitTicks(left);
+            FitTicks(right);
+        }
+        view.ClientSizeChanged += (_, _) => Arrange();
+        FontChanged += (_, _) => Arrange();
         view.Controls.Add(both);
-        Fill(view);
-        volumeRests.Tick += (_, _) => Disappear();
+        volumeRests.Tick += (_, _) => SaveVolume();
     }
 
     public KeysPage Keys { get; }
+    public PicturePage Picture { get; } = new();
+    public ControlsPage Bindings { get; } = new();
     public RegionalPage Regional { get; }
 
-    public override void Appear()
+    public override async void Appear()
     {
         base.Appear();
+        // An old version would open a window with an error for a question that it does not know. Its usual settings have no menu.
+        hasPages = false;
+        Try(() => hasPages = Installed("menu", "key"));
+        ShowAll();
+        if (Message.Text == "") Message.Text = NextStart;
+        asking.Cancel();
+        if (!hasPages) return;
+        asking = new();
+        var stop = asking.Token;
+        answer = SettingList.AskAsync(program = port.Versions.Program, stop);
+        if (await answer is not null || stop.IsCancellationRequested || IsDisposed) return;
+        hasPages = false;
+        ShowAll();
+        Message.Text = "The port did not list its settings, so here are only the most important ones.";
+    }
+
+    // The answer is usually there before anybody can click.
+    async void Open(OptionsPage page)
+    {
+        var stop = asking.Token;
+        if (!answer.IsCompleted) Message.Text = "One moment, the port is listing its settings…";
+        if (await answer is not SettingList list || stop.IsCancellationRequested || !Visible) return;
+        Message.Text = NextStart;
+        Try(() =>
+        {
+            page.Prepare(list, program, port.PlayerSettings);
+            Go(page);
+        });
+    }
+
+    void ShowAll()
+    {
         isShowing = true;
         Try(() => { foreach (var show in showAll) show(); });
         isShowing = false;
-        if (Message.Text == "") Message.Text = "The game reads this when it starts.";
+        picture.Visible = controls.Visible = hasPages;
+        keys.Visible = !hasPages;
+        if (hasPages) foreach (var other in forOthers) other.Visible = false;
+    }
+
+    public override void LookAgain()
+    {
+        SaveVolume();
+        ShowAll();
     }
 
     // The slider may just have come to rest.
     public override void Disappear()
+    {
+        asking.Cancel();
+        SaveVolume();
+    }
+
+    void SaveVolume()
     {
         if (!volumeRests.Enabled) return;
         volumeRests.Stop();
@@ -135,7 +209,7 @@ sealed class SettingsPage : Page
 
     static int? Number(string? text, int least, int most) => int.TryParse(text, out int n) && n >= least && n <= most ? n : null;
 
-    void Tick(TableLayoutPanel side, string text, string section, string name, bool installed = false)
+    CheckBox Tick(TableLayoutPanel side, string text, string section, string name, bool installed = false)
     {
         var box = new CheckBox { Text = text, AutoSize = true, Margin = new Padding(3, 2, 0, 2) };
         box.CheckedChanged += (_, _) => Set(section, name, box.Checked ? "yes" : "no");
@@ -143,6 +217,7 @@ sealed class SettingsPage : Page
         else OnlyIfThere(section, name, box);
         showAll.Add(() => box.Checked = YesOrNo(port.PlayerSettings.Get(section, name, v => YesOrNo(v) is not null)) == true);
         Whole(side, box);
+        return box;
     }
 
     // One of several values.
@@ -154,7 +229,8 @@ sealed class SettingsPage : Page
     void Choice(string text, string section, string name, Func<(List<Option> All, int Now)> options)
     {
         var label = new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) };
-        var box = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Anchor = AnchorStyles.Left | AnchorStyles.Right, Margin = new Padding(3, 3, 24, 3), AccessibleName = text.Replace("&", "") };
+        var box = ChoiceBox(text.Replace("&", ""));
+        box.Margin = new Padding(3, 3, 24, 3);
         box.SelectedIndexChanged += (_, _) => { if (!isShowing) ((Option)box.SelectedItem!).Choose(); };
         showAll.Add(() =>
         {
@@ -174,11 +250,7 @@ sealed class SettingsPage : Page
     {
         int Now(string name, int usual) => Number(port.PlayerSettings.Get("picture", name, v => Number(v, 120, 16384) is not null), 120, 16384) ?? usual;
         var now = new Size(Now("width", 960), Now("height", 720));
-        // The port enlarges the window as Windows enlarges everything on this screen, and keeps it smaller than the screen.
-        var screen = Screen.FromControl(this).WorkingArea.Size;
-        var sizes = new[] { 480, 720, 960, 1080, 1200, 1440, 1800, 2160 }.Select(height => new Size(height * 4 / 3, height))
-            .Where(s => LogicalToDeviceUnits(s) is var real && real.Width <= screen.Width && real.Height <= screen.Height)
-            .Append(now).Distinct().OrderBy(s => s.Height).ThenBy(s => s.Width).ToList();
+        var sizes = PicturePage.Sizes(this, now);
         return ([.. sizes.Select(s => new Option($"{s.Width} × {s.Height}", () =>
         {
             Set("picture", "width", $"{s.Width}");
@@ -211,11 +283,12 @@ sealed class SettingsPage : Page
             Maximum = 100, TickStyle = TickStyle.None, SmallChange = 1, LargeChange = 10, AutoSize = false, Height = 28,
             Anchor = AnchorStyles.Left | AnchorStyles.Right, AccessibleName = "Volume", Margin = new Padding(0, 2, 0, 2),
         };
-        var number = new Label { Size = new Size(36, 20), TextAlign = ContentAlignment.MiddleRight, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 24, 0) };
+        var number = new Label { AutoSize = true, MinimumSize = new Size(36, 20), TextAlign = ContentAlignment.MiddleRight, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 24, 0) };
+        LeaveWheelToPage(bar);
         saveVolume = () => Set("sound", "volume", $"{bar.Value}");
         bar.ValueChanged += (_, _) =>
         {
-            number.Text = $"{bar.Value}";
+            number.Text = $"{bar.Value}%";
             volumeRests.Stop();
             if (!isShowing) volumeRests.Start();  // not every step on the way is written
         };
@@ -223,7 +296,7 @@ sealed class SettingsPage : Page
         showAll.Add(() =>
         {
             bar.Value = Number(port.PlayerSettings.Get("sound", "volume", v => Number(v, 0, 100) is not null), 0, 100) ?? 80;
-            number.Text = $"{bar.Value}";
+            number.Text = $"{bar.Value}%";
         });
         left.Controls.Add(label, 0, left.RowCount);
         left.Controls.Add(bar, 1, left.RowCount);
@@ -239,7 +312,7 @@ sealed class SettingsPage : Page
         button.Click += (_, _) => Try(() =>
         {
             Directory.CreateDirectory(where());  // it is not there before the first start
-            TextLink.Open(where());
+            TextLink.Open(this, where());
         });
         showAll.Add(() => path.Show(where(), onlyName: false));
         right.Controls.Add(new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) }, 0, right.RowCount);
@@ -247,16 +320,22 @@ sealed class SettingsPage : Page
         right.Controls.Add(button, 2, right.RowCount++);
     }
 
-    void ChooseFolder()
+    async void ChooseFolder()
     {
         using var dialog = new FolderBrowserDialog { Description = $"Folder for the saves of {game.Name}", UseDescriptionForTitle = true, InitialDirectory = port.PlayerFolder };
-        if (dialog.ShowDialog(this) == DialogResult.OK) TakeFolder(dialog.SelectedPath);
+        if (await FilePage.Folder(this, dialog) is string folder) TakeFolder(folder);
     }
 
-    public void TakeFolder(string folder) => Try(() =>
+    public async void TakeFolder(string folder)
     {
-        var said = port.TakeFolder(folder);
-        Appear();  // another folder can have other settings
-        Message.Text = said;
-    });
+        left.Parent!.Enabled = false;
+        Message.Text = "Copying your saves and mods…";
+        string said;
+        try { said = await port.ModState.ChangeFolderAsync(() => port.TakeFolderAsync(folder)); }
+        catch (Trouble e) { said = $"{e.Message} {e.Advice}"; }
+        if (IsDisposed) return;
+        left.Parent.Enabled = true;
+        if (Visible) Appear();  // another folder can have other settings
+        SayAtTheEnd(said);
+    }
 }

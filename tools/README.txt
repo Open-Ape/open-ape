@@ -14,11 +14,11 @@ HOW TO PLAY
 
 WHERE THINGS ARE
 
-  The port                       %LOCALAPPDATA%\Open-Ape
-  Your saves, settings and logs  Documents\Open-Ape\Ape Escape 3
+  The port                             %LOCALAPPDATA%\Open-Ape
+  Your saves, mods, settings and logs  Documents\Open-Ape\Ape Escape 3
 
-  To remove everything, delete Open-Ape.exe and these two folders. Your saves are in the
-  second one, and you can choose another place for them in the settings.
+  To remove everything, delete Open-Ape.exe and these two folders. Your saves and mods are in
+  the second one, and you can choose another place for them in the settings.
 
 
 WHAT IT DOES WITHOUT BEING ASKED
@@ -30,7 +30,7 @@ WHAT IT DOES WITHOUT BEING ASKED
 Source, help, and what works so far:  https://github.com/Open-Ape/open-ape
 
 Open-Ape is free software under the GNU General Public License 3.0 (LICENSE.txt). The program
-has .NET in it, by Microsoft and others, under their own licences (NOTICES-dotnet.txt).
+has .NET in it, by Microsoft and others, under their own licenses (NOTICES-dotnet.txt).
 
 Open-Ape is an unofficial fan project. It is not affiliated with or endorsed by Sony
 Interactive Entertainment. Ape Escape and PlayStation are its trademarks, used here only to

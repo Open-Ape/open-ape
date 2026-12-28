@@ -141,4 +141,109 @@ public sealed class PortSettingsTests
         Assert.AreEqual(Keys.RControlKey, KeyNames.Side(Keys.ControlKey, 0x11D));
         Assert.AreEqual(Keys.Q, KeyNames.Side(Keys.Q, 0x10));
     }
+
+    // Without a value the line goes, so that the usual one counts again.
+    void Without(string before, string after)
+    {
+        Of(before).SetAll([("controller xbox", "cross", null)]);
+        Assert.AreEqual(after, File.ReadAllText(FilePath));
+    }
+
+    [TestMethod]
+    public void LineWithoutAValueGoesAndItsNoteStays()
+    {
+        Without("[controller xbox]\r\ncross = r2\r\nr2 = cross\r\n", "[controller xbox]\r\nr2 = cross\r\n");
+        Without("[controller]\ncross = r2\n[Controller   XBOX]\n Cross=r2\ncross = l1\n", "[controller]\ncross = r2\n[Controller   XBOX]\n");
+        Without("[controller xbox]\r\ncross = r2 ; as on the other one\r\n", "[controller xbox]\r\n; as on the other one\r\n");
+        Without("[controller xbox]\r\nr2 = cross\r\ncross = r2", "[controller xbox]\r\nr2 = cross\r\n");
+        Without("[controller xbox]\nr2 = cross\n", "[controller xbox]\nr2 = cross\n");
+    }
+
+    [TestMethod]
+    public void SeveralValuesAreOneChange()
+    {
+        var settings = Of("[sound]\nvolume = 1\n");
+        settings.SetAll([("sound", "volume", "2"), ("sound", "mute", "yes"), ("speed", "fast", "4"), ("sound", "bass", null)]);
+        Assert.AreEqual("[sound]\nvolume = 2\nmute = yes\n\n[speed]\nfast = 4\n", File.ReadAllText(FilePath));
+        // Nothing is written if nothing changes: neither the file nor its date.
+        File.SetLastWriteTimeUtc(FilePath, new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        settings.SetAll([("sound", "volume", "2"), ("sound", "bass", null)]);
+        Assert.AreEqual(2020, File.GetLastWriteTimeUtc(FilePath).Year);
+    }
+
+    // As the menu of a running game saves (platform/settings.cpp there): into a new file that nobody else can open meanwhile, and that one takes the place
+    // of the old one if nobody has changed it since it was read.
+    void TheGameSaves(string from, string to)
+    {
+        for (int tries = 0; tries < 1000; tries++, Thread.Sleep(1))
+            try
+            {
+                var before = File.ReadAllBytes(FilePath);
+                using (var fresh = new FileStream(FilePath + ".saving", FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fresh.Write(Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(before).Replace(from, to)));
+                    Thread.Sleep(5);
+                }
+                if (!before.SequenceEqual(File.ReadAllBytes(FilePath))) continue;
+                File.Move(FilePath + ".saving", FilePath, overwrite: true);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        Assert.Fail("The game never gets its turn.");
+    }
+
+    [TestMethod]
+    public void NothingIsLostWhenTheGameSavesAtTheSameTime()
+    {
+        var settings = Of("[sound]\nvolume = 0\n[speed]\nfast = 0\n");
+        var game = Task.Run(() => { for (int i = 0; i < 40; i++) TheGameSaves($"fast = {i}\n", $"fast = {i + 1}\n"); });
+        for (int i = 1; !game.IsCompleted; i++)
+        {
+            settings.Set("sound", "volume", $"{i}");
+            Assert.AreEqual($"{i}", settings.Get("sound", "volume"));
+        }
+        game.GetAwaiter().GetResult();
+        Assert.AreEqual("40", settings.Get("speed", "fast"));
+        Assert.HasCount(1, Directory.GetFiles(Path.GetDirectoryName(FilePath)!), "Something is left beside the file.");
+    }
+
+    [TestMethod]
+    public void SomebodyWhoHasTheFileForAMomentIsNoTrouble()
+    {
+        var settings = Of("[sound]\nvolume = 1\n");
+        foreach (var share in new[] { FileShare.ReadWrite | FileShare.Delete, FileShare.None })
+        {
+            var reader = new FileStream(FilePath, FileMode.Open, FileAccess.Read, share);
+            var done = Task.Delay(150).ContinueWith(_ => reader.Dispose());
+            settings.Set("sound", "volume", $"{(int)share + 10}");
+            done.Wait();
+            Assert.AreEqual($"{(int)share + 10}", settings.Get("sound", "volume"));
+        }
+    }
+
+    [TestMethod]
+    public void SaveOfTheGameIsWaitedForButNotForEver()
+    {
+        var settings = Of("[sound]\nvolume = 1\n");
+        // What a program that has ended in the middle of it has left behind is not in the way.
+        foreach (var left in new[] { ".saving", ".new" }) File.WriteAllText(FilePath + left, "half a fi");
+        settings.Set("sound", "volume", "2");
+        Assert.HasCount(1, Directory.GetFiles(Path.GetDirectoryName(FilePath)!));
+        using (new FileStream(FilePath + ".saving", FileMode.Create, FileAccess.Write, FileShare.None))
+        {
+            var trouble = Assert.ThrowsExactly<Trouble>(() => settings.Set("sound", "volume", "3"));
+            Assert.AreEqual("The settings are being saved by another program at the moment. Try again.", $"{trouble.Message} {trouble.Advice}");
+        }
+        Assert.AreEqual("[sound]\nvolume = 2\n", File.ReadAllText(FilePath));
+    }
+
+    [TestMethod]
+    public void FailedSaveLeavesNothingBehind()
+    {
+        var settings = Of("[sound]\nvolume = 1\n");
+        using (new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.ThrowsExactly<Trouble>(() => settings.Set("sound", "volume", "2"));
+        Assert.AreEqual("[sound]\nvolume = 1\n", File.ReadAllText(FilePath));
+        Assert.HasCount(1, Directory.GetFiles(Path.GetDirectoryName(FilePath)!));
+    }
 }

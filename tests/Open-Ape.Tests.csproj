@@ -14,6 +14,9 @@
     <ProjectReference Include="../src/Open-Ape.csproj" />
     <ProjectReference Include="false-port/false-port.csproj" />
     <Compile Remove="false-port/**" />
+    <None Include="examples/mods/.half-unpacked/README.txt" />
+    <None Update="three/*.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="examples/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

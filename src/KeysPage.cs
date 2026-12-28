@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Runtime.InteropServices;
 
 namespace OpenApe;
 
@@ -85,27 +84,38 @@ sealed class KeysPage : Page
     });
 }
 
-/// <summary>Shows the key for something. When it is pressed, the next key of the keyboard takes that place.</summary>
+/// <summary>Shows the key for something. When it is pressed, the next key of the keyboard takes that place, or the next button of a controller.</summary>
 sealed class KeyButton : Button
 {
+    readonly Func<string, string>? ofButtons;
     string keys = "";
     bool isWaiting;
 
-    public KeyButton(string setting, string meaning)
+    /// <param name="ofButtons">Only for a controller: what its buttons are called.</param>
+    public KeyButton(string setting, string meaning, Func<string, string>? ofButtons = null, bool canClear = false)
     {
-        (Setting, Meaning) = (setting, meaning);
-        AutoEllipsis = true;
+        (Setting, Meaning, this.ofButtons, CanClear) = (setting, meaning, ofButtons, canClear);
+        (AutoSize, AutoSizeMode, MinimumSize) = (true, AutoSizeMode.GrowAndShrink, new Size(0, 27));
         UseMnemonic = false;
-        Height = 27;
         Anchor = AnchorStyles.Left | AnchorStyles.Right;
         Margin = new Padding(3, 1, 6, 1);
-        Click += (_, _) => { isWaiting = true; Say(); Asks?.Invoke(); };
+        Click += (_, _) =>
+        {
+            if (isWaiting && IsForController) ShowList();
+            else { isWaiting = true; Say(); Asks?.Invoke(); }
+        };
         LostFocus += (_, _) => { if (isWaiting) Stop(); };
     }
 
     public string Setting { get; }
 
     public string Meaning { get; }
+
+    public bool Waiting => isWaiting;
+
+    public bool CanClear { get; }
+
+    public bool IsForController => ofButtons is not null;
 
     /// <summary>As in the settings file: several names with blanks between them, or none.</summary>
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
@@ -118,18 +128,36 @@ sealed class KeyButton : Button
     public event Action? Asks, LeftAlone, Unknown;
     public event Action<string>? Pressed;
 
+    /// <summary>A button of a controller has been pressed or chosen for this.</summary>
+    public void Receive(string name) => Pressed?.Invoke(name);
+
     void Say()
     {
-        Text = isWaiting ? "Press a key" : keys == "" ? "–" : KeyNames.ForPeople(keys);
-        AccessibleName = $"{Meaning}: {(isWaiting ? "press a key" : keys == "" ? "no key" : Text)}";
+        string what = IsForController ? "button" : "key";
+        Text = isWaiting ? $"Press a {what}" : keys == "" ? "–" : (ofButtons ?? KeyNames.ForPeople)(keys);
+        AccessibleName = $"{Meaning}: {(keys == "" && !isWaiting ? $"no {what}" : Text)}";
     }
 
-    void Stop()
+    /// <summary>Nothing is pressed for it, and everything stays as it is.</summary>
+    public void Stop()
     {
         isWaiting = false;
         Say();
         LeftAlone?.Invoke();
     }
+
+    // Windows Forms writes a long text on several lines, but only asks for the height of one.
+    public override Size GetPreferredSize(Size proposed)
+    {
+        var size = base.GetPreferredSize(Size.Empty);
+        if (proposed.Width <= 0 || proposed.Width >= size.Width) return size;
+        var line = TextRenderer.MeasureText(Text, Font);
+        var room = new Size(Math.Max(1, proposed.Width - size.Width + line.Width), int.MaxValue);
+        return new Size(proposed.Width, size.Height - line.Height + TextRenderer.MeasureText(Text, Font, room, TextFormatFlags.WordBreak).Height);
+    }
+
+    // For whoever has no controller at hand.
+    void ShowList() => ContextMenuStrip?.Show(this, new Point(0, Height));
 
     // Every key comes here first, also those that would otherwise move the focus or press a button.
     protected override bool ProcessCmdKey(ref Message message, Keys key)
@@ -140,59 +168,13 @@ sealed class KeyButton : Button
         var pressed = KeyNames.Side((Keys)message.WParam, (int)(message.LParam >> 16) & 0x1FF);
         if (pressed == System.Windows.Forms.Keys.Escape) Stop();
         else if (pressed == System.Windows.Forms.Keys.Delete) Pressed?.Invoke("");
+        else if (IsForController)
+        {
+            if (pressed != System.Windows.Forms.Keys.Down) return base.ProcessCmdKey(ref message, key);
+            ShowList();
+        }
         else if (KeyNames.Of(pressed) is string name) Pressed?.Invoke(name);
         else Unknown?.Invoke();
         return true;
     }
-}
-
-/// <summary>The keys as the settings file of the port names them.</summary>
-static class KeyNames
-{
-    static readonly Dictionary<Keys, string> Names = new()
-    {
-        [Keys.Up] = "Up", [Keys.Down] = "Down", [Keys.Left] = "Left", [Keys.Right] = "Right", [Keys.Enter] = "Enter", [Keys.Space] = "Space",
-        [Keys.Back] = "Backspace", [Keys.Tab] = "Tab", [Keys.Escape] = "Escape", [Keys.LShiftKey] = "LeftShift", [Keys.RShiftKey] = "RightShift",
-        [Keys.LControlKey] = "LeftCtrl", [Keys.RControlKey] = "RightCtrl", [Keys.CapsLock] = "CapsLock", [Keys.Insert] = "Insert", [Keys.Delete] = "Delete",
-        [Keys.Home] = "Home", [Keys.End] = "End", [Keys.PageUp] = "PageUp", [Keys.PageDown] = "PageDown",
-        [Keys.Add] = "NumPlus", [Keys.Subtract] = "NumMinus", [Keys.Multiply] = "NumTimes", [Keys.Divide] = "NumDivide", [Keys.Decimal] = "NumPoint",
-        [Keys.Oemcomma] = "Comma", [Keys.OemPeriod] = "Period", [Keys.OemMinus] = "Minus", [Keys.Oemplus] = "Plus",
-        [Keys.Oem1] = "Semicolon", [Keys.Oem2] = "Slash", [Keys.Oem3] = "Backquote", [Keys.Oem4] = "LeftBracket", [Keys.Oem5] = "Backslash",
-        [Keys.Oem6] = "RightBracket", [Keys.Oem7] = "Quote", [Keys.Oem102] = "Angle",
-    };
-
-    public static string? Of(Keys key) => key switch
-    {
-        >= Keys.A and <= Keys.Z or >= Keys.D0 and <= Keys.D9 => $"{(char)key}",
-        >= Keys.NumPad0 and <= Keys.NumPad9 => $"Num{key - Keys.NumPad0}",
-        >= Keys.F1 and <= Keys.F12 => $"F{key - Keys.F1 + 1}",
-        _ => Names.GetValueOrDefault(key),
-    };
-
-    public static string[] In(string keys) => keys.Split([' ', '\t', ','], StringSplitOptions.RemoveEmptyEntries);
-
-    /// <summary>LeftShift is Left Shift. A key with a sign that lies elsewhere in other countries is called as on this keyboard.</summary>
-    public static string ForPeople(string keys) => string.Join(", ", In(keys).Select(name =>
-    {
-        var key = Names.FirstOrDefault(n => n.Value.Equals(name, StringComparison.OrdinalIgnoreCase)).Key;
-        const uint toSign = 2;
-        if (key is >= Keys.Oem1 and <= Keys.Oem102 && (char)MapVirtualKeyW((uint)key, toSign) is > ' ' and var sign) return $"{char.ToUpperInvariant(sign)}";
-        return string.Concat(name.Select((c, i) => i > 0 && char.IsUpper(c) ? $" {c}" : $"{c}"));
-    }));
-
-    /// <summary>Windows reports both Shift keys as the same one. Where the key lies tells which one it is.</summary>
-    public static Keys Side(Keys key, int place)
-    {
-        const uint toKeyWithSide = 3;
-        const int extended = 0x100;
-        return key switch
-        {
-            Keys.ShiftKey => (Keys)MapVirtualKeyW((uint)place & 0xFF, toKeyWithSide),
-            Keys.ControlKey => (place & extended) != 0 ? Keys.RControlKey : Keys.LControlKey,
-            _ => key,
-        };
-    }
-
-    [DllImport("user32")]
-    static extern uint MapVirtualKeyW(uint code, uint kind);
 }

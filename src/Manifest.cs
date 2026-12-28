@@ -19,9 +19,16 @@ sealed partial record PortVersion(int Major, int Minor, int Patch, string Suffix
         string[] mine = Suffix.Split('.'), its = other.Suffix.Split('.');
         for (int i = 0; i < Math.Min(mine.Length, its.Length); i++)
         {
-            bool isNumber = long.TryParse(mine[i], out long a), itsIsNumber = long.TryParse(its[i], out long b);
-            order = isNumber && itsIsNumber ? a.CompareTo(b)
-                : isNumber != itsIsNumber ? itsIsNumber.CompareTo(isNumber) : string.CompareOrdinal(mine[i], its[i]);
+            string a = mine[i], b = its[i];
+            bool number = a.Length > 0 && a.All(char.IsAsciiDigit), otherNumber = b.Length > 0 && b.All(char.IsAsciiDigit);
+            if (number != otherNumber) return number ? -1 : 1;
+            if (number)
+            {
+                a = a.TrimStart('0');
+                b = b.TrimStart('0');
+                if (a.Length != b.Length) return a.Length.CompareTo(b.Length);
+            }
+            order = string.CompareOrdinal(a, b);
             if (order != 0) return order;
         }
         return mine.Length.CompareTo(its.Length);
@@ -29,7 +36,7 @@ sealed partial record PortVersion(int Major, int Minor, int Patch, string Suffix
 
     public override string ToString() => $"{Major}.{Minor}.{Patch}{(Suffix == "" ? "" : "-" + Suffix)}";
 
-    [GeneratedRegex(@"^(\d{1,6})\.(\d{1,6})\.(\d{1,6})(?:-([0-9A-Za-z](?:[0-9A-Za-z.-]{0,30}[0-9A-Za-z])?))?\z")]
+    [GeneratedRegex(@"^([0-9]{1,6})\.([0-9]{1,6})\.([0-9]{1,6})(?:-([0-9A-Za-z](?:[0-9A-Za-z.-]{0,30}[0-9A-Za-z])?))?\z")]
     private static partial Regex Form();
 }
 
@@ -62,6 +69,9 @@ sealed partial record Manifest(string Name, string Version, string Date, string 
         ? day.ToString("d MMMM yyyy", CultureInfo.InvariantCulture) : "an unknown date";
 
     public long UnpackedSize => Files.Sum(f => f.Size);
+
+    /// <summary>Whether a mod with this id comes with the port. One that a player has put into the same folder does not.</summary>
+    public bool HasMod(string id) => Files.Any(f => f.Path.StartsWith($"mods/{id}/", StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The second program file of a port, which only Proton on Linux needs: its name ends with "-wine.exe". Windows never runs it, so the game
     /// can be played without it if a virus scanner takes it away.</summary>
@@ -100,12 +110,16 @@ sealed partial record Manifest(string Name, string Version, string Date, string 
         && Discs.All(d => d is not null)
         && (Archive is null || IsSafe(Archive.Name) && Archive.Size is > 0 and <= SizeLimit && Sum().IsMatch(Archive.Sha256));
 
-    // Nothing may be written outside of the folder of the port, and nothing under a name that Windows takes for something else.
-    static bool IsSafe(string path) => path.Length is > 0 and <= 200 && path != FileName
+    public static bool IsModId(string id) => id.Length is >= 2 and <= 40 && char.IsAsciiLetterLower(id[0])
+        && id.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c == '-') && SafePath(id);
+
+    static bool IsSafe(string path) => path != FileName && SafePath(path);
+
+    public static bool SafePath(string path) => path.Length is > 0 and <= 200
         && path.Split('/').All(part => part.Length > 0 && !part.EndsWith('.') && !part.EndsWith(' ') && !Device().IsMatch(part)
             && part.IndexOfAny(Path.GetInvalidFileNameChars()) < 0);
 
-    [GeneratedRegex(@"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³]) *(\..*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Device();
 
     [GeneratedRegex(@"^[0-9A-Fa-f]{64}\z")]

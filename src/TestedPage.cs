@@ -17,7 +17,7 @@ sealed class TestedPage : Page
     {
         this.port = port;
         var about = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = Padding.Empty, TabIndex = 1 };
-        about.Controls.AddRange(version, new TextLink("The &source of this version", () => TextLink.Open(port.Versions.Current!.Source)), TextLink.ToPage("The &page of the port", game.Page));
+        about.Controls.AddRange(version, new TextLink("The &source of this version", () => TextLink.Open(this, port.Versions.Current!.Source)), TextLink.ToPage("The &page of the port", game.Page));
         var content = Table(1);
         content.AutoSize = false;
         content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

@@ -24,6 +24,7 @@ jobs:
           $version = (dotnet msbuild src -getProperty:Version).Trim()
           if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "The tag is $env:GITHUB_REF_NAME, but src/Open-Ape.csproj says $version." }
           if (-not (Test-Path "docs/releases/v$version.md")) { throw "There is no text for this release in docs/releases." }
+          if (Select-String "not released" "docs/releases/v$version.md" -Quiet) { throw "The text for this release is still a draft." }
       - run: dotnet test tests -c Release
       - run: ./tools/package.ps1
         shell: pwsh

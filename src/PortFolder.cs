@@ -24,14 +24,23 @@ sealed class PortFolder
     {
         this.port = port;
         Folder = folder;
-        InUse? use = null;
-        try { use = JsonSerializer.Deserialize<InUse>(File.ReadAllBytes(UseFile), Json); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { }
-        Current = use is null ? null : ManifestOf(use.Version);
-        Before = Current is null || use!.Before == use.Version ? null : ManifestOf(use.Before);
-        IsTest = use?.IsTest == true || Current?.IsEarly == true;
+        Look();
+    }
+
+    InUse? ReadUse()
+    {
+        try { return JsonSerializer.Deserialize<InUse>(File.ReadAllBytes(UseFile), Json); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    void Look()
+    {
+        var use = ReadUse();
+        var current = use is null ? null : ManifestOf(use.Version);
+        var before = current is null || use!.Before == use.Version ? null : ManifestOf(use.Before);
         // Without that file: the newest version that is there.
-        Current ??= Folders().Select(PortVersion.From).Where(v => v is not null).OrderDescending().Select(v => ManifestOf(v!.ToString())).FirstOrDefault(m => m is not null);
+        current ??= Folders().Select(PortVersion.From).Where(v => v is not null).OrderDescending().Select(v => ManifestOf(v!.ToString())).FirstOrDefault(m => m is not null);
+        (Current, Before, IsTest) = (current, before, use?.IsTest == true || current?.IsEarly == true);
     }
 
     // The names of all folders in here.
@@ -79,9 +88,15 @@ sealed class PortFolder
         try
         {
             Directory.CreateDirectory(Folder);
-            return new FileStream(Path.Combine(Folder, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            var held = new FileStream(Path.Combine(Folder, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            try
+            {
+                Look();  // another launcher may have installed a version since we opened this window
+                return held;
+            }
+            catch { held.Dispose(); throw; }
         }
-        catch (IOException e) when ((e.HResult & 0xFFFF) == 32) { throw new Trouble("Another window of Open-Ape is putting the port in place.", "Wait until it is done.", e); }
+        catch (IOException e) when (Files.IsInUse(e)) { throw new Trouble("Another window of Open-Ape is putting the port in place.", "Wait until it is done.", e); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Folder); }
     }
 
@@ -118,22 +133,20 @@ sealed class PortFolder
         {
             progress.Step = Step.Unpacking;
             Directory.CreateDirectory(Folder);
-            CheckSpace(manifest.UnpackedSize);
-            DeleteFolder(NewFolder);
+            Files.CheckSpace(Folder, manifest.UnpackedSize);
+            if (!Files.Delete(NewFolder))
+                throw new Trouble("Windows could not clear an unfinished installation.", $"Close any files open in {NewFolder} and try again.");
             using (var zip = ZipFile.OpenRead(archive)) Unpack(zip, manifest, cancel);
             Compare(manifest, cancel);
+            if (Current is not null && Current.Version != manifest.Version) BringMods(Current, manifest);
 
             string target = FolderOf(manifest), old = OldFolder;
             DeleteOld(old);
             for (int i = 2; Directory.Exists(old); i++) old = $"{OldFolder}-{i}";
-            if (Directory.Exists(target)) Patiently(() => Directory.Move(target, old));
-            Patiently(() => Directory.Move(NewFolder, target));
-            foreach (var file in OthersIn(old))
-            {
-                var place = Path.Combine(target, Path.GetRelativePath(old, file));
-                Directory.CreateDirectory(Path.GetDirectoryName(place)!);
-                File.Move(file, place);
-            }
+            // Does the version in use go now? The page with the controllers may be asking it, and then Windows would not let go of its folder.
+            if (Before is not null || Current?.Version == manifest.Version) PortAnswers.EndAll();
+            Files.Exchange(NewFolder, target, old);
+            TakeAlong(old, manifest);
             var before = Before ?? Current;
             Use(manifest, before?.Version == manifest.Version ? null : before, isTest || manifest.IsEarly);
         }
@@ -141,17 +154,36 @@ sealed class PortFolder
         {
             throw Trouble.WithFiles(e, Folder);
         }
-        DeleteFolder(LoadFolder);
-        CleanUp();
+        Files.Delete(LoadFolder);
+        try { CleanUp(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }  // already installed, the old files can wait
     }
 
-    public void CheckSpace(long bytes)
+    // The same version has a new folder. What somebody has put beside the program in the old one goes there, too.
+    void TakeAlong(string old, Manifest manifest)
     {
-        const long reserve = 16 << 20;
-        long free;
-        try { free = new DriveInfo(Path.GetFullPath(Folder)).AvailableFreeSpace; }
-        catch (Exception e) when (e is ArgumentException or IOException or UnauthorizedAccessException) { return; }  // a folder in the network says so itself
-        if (free < bytes + reserve) throw Trouble.NoSpace(Folder, bytes + reserve);
+        foreach (var file in OthersIn(old) ?? [])
+        {
+            string relative = Path.GetRelativePath(old, file);
+            // A hand-added object must never inherit the trust of a bundled mod. Keep the whole old folder on a collision.
+            if (ModOf(relative) is string id && manifest.HasMod(id)) continue;
+            var place = Path.Combine(FolderOf(manifest), relative);
+            if (Path.Exists(place)) continue;
+            Directory.CreateDirectory(Path.GetDirectoryName(place)!);
+            File.Move(file, place);
+        }
+    }
+
+    // What the player has put beside the program goes along. The version before keeps its own, for the way back.
+    void BringMods(Manifest from, Manifest to)
+    {
+        string mods = Path.Combine(FolderOf(from), "mods");
+        if (!Directory.Exists(mods)) return;
+        var copy = new FolderCopy();
+        foreach (var mod in Directory.GetDirectories(mods))
+            if (Path.GetFileName(mod) is var name && !name.StartsWith('.') && !from.HasMod(name) && !to.HasMod(name))
+                copy.AddMod(mod, Path.Combine(NewFolder, "mods", name));
+        copy.Write();
     }
 
     /// <summary>A version has come to a normal end. If it is the one in use, the one before is not needed any more.</summary>
@@ -172,12 +204,7 @@ sealed class PortFolder
 
     void Use(Manifest manifest, Manifest? before, bool isTest)
     {
-        var file = UseFile + ".new";
-        try
-        {
-            File.WriteAllBytes(file, JsonSerializer.SerializeToUtf8Bytes(new InUse(manifest.Version, before?.Version, isTest), Json));
-            File.Move(file, UseFile, overwrite: true);
-        }
+        try { Files.Replace(UseFile, JsonSerializer.SerializeToUtf8Bytes(new InUse(manifest.Version, before?.Version, isTest), Json)); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Folder); }
         (Current, Before, IsTest) = (manifest, before, isTest);
     }
@@ -185,29 +212,95 @@ sealed class PortFolder
     /// <summary>Removes what nobody needs any more. What Windows does not let go of stays until the next time.</summary>
     public void CleanUp()
     {
-        DeleteFolder(NewFolder);
+        Recover();
+        // A locked list or manifest must never cost the player either version.
+        var use = ReadUse();
+        if (use is null && File.Exists(UseFile)) return;
+        Files.Delete(NewFolder);
         foreach (var name in Folders())
-            if (name.StartsWith("old") || PortVersion.From(name) is not null && name != Current?.Version && name != Before?.Version) DeleteOld(Path.Combine(Folder, name));
+            if (name.StartsWith("gone-", StringComparison.Ordinal) && Guid.TryParseExact(name.AsSpan(5), "N", out _))
+                Files.Delete(Path.Combine(Folder, name));
+            else if (name.StartsWith("old") || PortVersion.From(name) is not null && name != Current?.Version && name != Before?.Version
+                && name != use?.Version && name != use?.Before) DeleteOld(Path.Combine(Folder, name));
     }
 
-    // Somebody who has started the program by hand has saves in its folder. Such a folder is left alone.
+    // The launcher was closed while a version took the place of the same one. All of that still lies under its other name, or some of
+    // what goes along.
+    void Recover()
+    {
+        if (PortVersion.From(ReadUse()?.Version)?.ToString() is not string version) return;
+        foreach (var old in Folders().Where(name => name.StartsWith("old")).Select(name => Path.Combine(Folder, name)))
+        {
+            if (ReadList(old) is not Manifest manifest || manifest.Version != version) continue;
+            if (Directory.Exists(FolderOf(manifest)))
+            {
+                if (ManifestOf(version) is Manifest destination) TakeAlong(old, destination);
+                continue;
+            }
+            Files.Restore(old, FolderOf(manifest));
+            Look();
+        }
+    }
+
+    // Somebody who has started the program by hand has saves in its folder. Such a folder is left alone. A mod in it does not hold it
+    // back if the version in use has the same one.
     void DeleteOld(string folder)
     {
-        if (OthersIn(folder).Length == 0) DeleteFolder(folder);
+        if (Directory.Exists(folder) && OthersIn(folder) is string[] others && Array.TrueForAll(others, f => ModOf(Path.GetRelativePath(folder, f)) is not null) && Array.TrueForAll(others, WentAlong))
+        {
+            // Windows refuses the rename while a running game has files here. Leave the entire version for next time.
+            string gone = Path.Combine(Folder, $"gone-{Guid.NewGuid():N}");
+            try { Directory.Move(folder, gone); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return; }
+            Files.Delete(gone);
+        }
+
+        bool WentAlong(string file) => Current is not null && SumOf(file) is byte[] sum
+            && SumOf(Path.Combine(FolderOf(Current), Path.GetRelativePath(folder, file))) is byte[] other && sum.AsSpan().SequenceEqual(other);
     }
 
-    // The files in the folder of a version that did not come with it.
-    string[] OthersIn(string folder)
+    // A player may have linked another folder into mods. Leave that version in place, without following the link.
+    string[]? OthersIn(string folder)
     {
         if (!Directory.Exists(folder)) return [];
-        var known = ReadList(folder)?.Files.Select(f => Path.GetFullPath(f.Path, folder)).Append(Path.Combine(folder, Manifest.FileName)).ToHashSet(StringComparer.OrdinalIgnoreCase) ?? [];
-        return [.. Directory.GetFiles(folder, "*", SearchOption.AllDirectories).Where(f => !known.Contains(f))];
+        if (Files.IsLink(folder)) return null;
+        var files = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(folder);
+        while (pending.TryPop(out string? next))
+            foreach (string path in Directory.EnumerateFileSystemEntries(next))
+            {
+                var attributes = File.GetAttributes(path);
+                if ((attributes & FileAttributes.ReparsePoint) != 0) return null;
+                if ((attributes & FileAttributes.Directory) != 0) pending.Push(path);
+                else files.Add(path);
+            }
+
+        var manifest = ReadList(folder);
+        var known = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (manifest is not null)
+        {
+            known.Add(Path.Combine(folder, Manifest.FileName));
+            foreach (var file in manifest.Files)
+            {
+                string path = Path.GetFullPath(file.Path, folder);
+                if (ModOf(file.Path) is null || SumOf(path) is byte[] sum && sum.AsSpan().SequenceEqual(Convert.FromHexString(file.Sha256))) known.Add(path);
+            }
+        }
+        return [.. files.Where(f => !known.Contains(f))];
     }
 
-    static void DeleteFolder(string folder)
+    static string? ModOf(string path) => path.Split('/', '\\') is [var first, var id, _, ..]
+        && first.Equals("mods", StringComparison.OrdinalIgnoreCase) ? id : null;
+
+    static byte[]? SumOf(string path)
     {
-        try { if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        try
+        {
+            using var stream = File.OpenRead(path);
+            return SHA256.HashData(stream);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     Manifest? ManifestOf(string? version) =>
@@ -263,7 +356,7 @@ sealed class PortFolder
             byte[] sum = [];
             try
             {
-                Patiently(() =>
+                Files.Patiently(() =>
                 {
                     using var from = new FileStream(Path.GetFullPath(file.Path, NewFolder), FileMode.Open, FileAccess.Read, FileShare.Read);
                     sum = SHA256.HashData(from);
@@ -275,17 +368,6 @@ sealed class PortFolder
                 throw Trouble.TakenAway(file.Path, e);
             }
             if (!sum.AsSpan().SequenceEqual(Convert.FromHexString(file.Sha256))) throw Damaged(file.Path);
-        }
-    }
-
-    // Virus scanners and search programs hold new files for a moment.
-    static void Patiently(Action action)
-    {
-        for (int tries = 1; ; tries++)
-        {
-            try { action(); return; }
-            catch (Exception e) when (e is IOException and not (FileNotFoundException or DirectoryNotFoundException) or UnauthorizedAccessException && tries < 15) { }
-            Thread.Sleep(200);
         }
     }
 

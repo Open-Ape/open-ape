@@ -11,7 +11,7 @@ sealed class GameCard : Card
     readonly Label amount = new() { AutoSize = true, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
     readonly ProgressBar checking = Bar("Checking the disc image"), loading = Bar("Getting the port");
     readonly Line state = new("State"), version = new("Version");
-    readonly TextLink options, tested, works;
+    readonly TextLink options, mods, tested, works;
     readonly System.Windows.Forms.Timer clock = new() { Interval = 100 };
     CancellationTokenSource check = new();
     DiscImage? image, before;
@@ -21,12 +21,15 @@ sealed class GameCard : Card
     CancellationTokenSource? stop;
     Trouble? trouble;           // with the last job or start
     bool wasStopped;            // the last job, by the player
-    bool isRunning, isStarting, isAsking;
+    bool isRunning => Mods.Running;
+    bool isStarting, isAsking;
     bool isWaiting;             // for a drive with a second image, before the start
+    TaskCompletionSource skip = new();  // the player does not want to wait for the mods
     LostDisc? lost;             // a second image that the settings need
     int looks;
-    Task tidying = Task.CompletedTask;
     End ended;
+    bool updated;
+    ModLaunch? launch;
 
     public GameCard(Game game, Settings settings, Port port)
     {
@@ -55,10 +58,11 @@ sealed class GameCard : Card
         way.Controls.Add(loading, 0, 0);
         way.Controls.Add(amount, 1, 0);
         options = new TextLink("&Settings", () => WantsPage?.Invoke(SettingsPage!));
+        mods = new TextLink("&Mods", () => WantsPage?.Invoke(ModsPage!));
         tested = new TextLink("&What has been tested", () => WantsPage?.Invoke(TestedPage!));
         works = TextLink.ToPage("&What works so far", game.Page);
         var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(2, 12, 0, 0), AccessibleName = "More" };
-        links.Controls.AddRange(options, tested, works, new TextLink("&Install from a file…", ChooseArchive));
+        links.Controls.AddRange(options, mods, tested, works, new TextLink("&Install from a file…", ChooseArchive));
 
         Control[] rows = [title, choose, answer, advice, checking, main, way, state, version, links];
         for (int row = 0; row < rows.Length; row++)
@@ -76,6 +80,12 @@ sealed class GameCard : Card
         clock.Tick += (_, _) => { checking.Value = percent; ShowJob(); };
         SettingsPage = new SettingsPage(game, port, settings);
         TestedPage = new TestedPage(game, port);
+        ModsPage = new ModsPage(game, port);
+        // Laying out a hidden card scrolls the active page back to its focused control. Back refreshes the card anyway.
+        Mods.Changed += _ => { if (Visible) RefreshPort(); };
+        SettingsPage.Closed += Mods.RefreshAnswer;
+        SettingsPage.Regional.Closed += Mods.RefreshAnswer;  // a mod may use the same image
+        SettingsPage.Regional.UsedByMods = () => Mods.EnabledForPlay ? Mods.Data?.DiscUse ?? "" : "";
         Present(settings.PathFor(game) is string path ? new DiscImage(path, DiscState.Reading) : null);
     }
 
@@ -83,14 +93,36 @@ sealed class GameCard : Card
 
     public Port Port { get; }
 
+    string padModel = "";
+    internal void MenuHintFor(string model)
+    {
+        padModel = model;
+        SettingsPage.Picture.MenuHintFor(model);
+        SettingsPage.Bindings.MenuHintFor(model);
+        RefreshPort();
+    }
+
+    internal bool CanPlay => main.Enabled && Port.Versions.Current is not null && !NeedsNewer;
+
+    internal void PlayFromPad()
+    {
+        if (CanPlay) main.PerformClick();
+    }
+
     public SettingsPage SettingsPage { get; }
 
     public TestedPage TestedPage { get; }
+
+    public Mods Mods => Port.ModState;
+    public ModsPage ModsPage { get; }
 
     /// <summary>Where the image on the card stands in the order in which files were given to the window.</summary>
     public int Turn;
 
     public event Action<string>? FileChosen;
+
+    /// <summary>The player has looked for the port and found a mod.</summary>
+    public event Action<string>? ModChosen;
 
     public event Action<Page>? WantsPage;
 
@@ -98,8 +130,16 @@ sealed class GameCard : Card
     public async void Begin()
     {
         LookForGame();
-        await (tidying = Task.Run(Port.CleanUp));
+        await Tidy(Port.CleanUp);
         if (settings.AsksFor(Game)) await Ask(byHand: false);
+    }
+
+    // Changes the folder of the port without words. No game starts meanwhile, and it can end with another version.
+    async Task Tidy(Action action)
+    {
+        await Port.ChangeVersionAsync(() => Task.Run(action));
+        RefreshPort();
+        LookForSecondDisc();
     }
 
     async Task Ask(bool byHand)
@@ -123,11 +163,11 @@ sealed class GameCard : Card
         RefreshPort();
     }
 
-    void Choose()
+    async void Choose()
     {
         using var dialog = new OpenFileDialog { Filter = "Disc images (*.iso)|*.iso|All files (*.*)|*.*" };
         dialog.Title = $"Choose the image of your {Game.Name} disc";
-        if (dialog.ShowDialog(this) == DialogResult.OK) FileChosen?.Invoke(dialog.FileName);
+        if (await FilePage.Open(this, dialog, FileKind.Disc)) FileChosen?.Invoke(dialog.FileName);
     }
 
     /// <summary>Shows the image, and checks the whole file if nobody has done that before.</summary>
@@ -161,6 +201,7 @@ sealed class GameCard : Card
         fileName.Show(image?.FilePath, onlyName: true);
         checking.Value = percent = 0;
         lost = null;
+        Mods.ForDisc(image);
         RefreshPort();
         LookForSecondDisc();
         if (main.Enabled && choose.Focused) main.Focus();  // Enter now goes on
@@ -228,20 +269,30 @@ sealed class GameCard : Card
         bool isReady = RunsWith(current), needsNewer = NeedsNewer;
         (string text, main.Enabled) = isRunning ? ("Is running", false)
             : needsNewer ? job is not null ? ($"Getting version {Port.Newer!.Manifest.Version}…", false) : ($"&Get version {Port.Newer!.Manifest.Version}{SizeOf(Port.Newer)}", true)
-            : current is not null ? (lost is null ? "&Play" : "&Play with American content", isReady && missing is null && !isStarting)
+            : current is not null ? (lost is null ? "&Play" : "&Play with American content", isReady && missing is null && !isStarting && job is null)
             : job is not null ? ($"Getting {Game.Name}…", false)
             : ($"&Get {Game.Name}{SizeOf(Port.Newest)}", true);
         main.Text = text;
         main.AccessibleName = current is null ? text.Replace("&", "") : $"{text.Replace("&", "")}: {Game.Name}";
         options.Visible = current is not null;
+        mods.Visible = Port.SupportsMods;
+        mods.Enabled = job is null;
+        mods.Text = Mods.EnabledForPlay && Mods.Data is { Count: > 0 } data ? $"&Mods: {data.Names.Replace("&", "&&")}" : "&Mods";
         tested.Visible = Port.Versions.Find(TestedPage.FileName) is not null;
         works.Visible = !tested.Visible;
 
+        ShowState(current, missing, isReady, needsNewer);
+        ShowVersion(current, isReady, needsNewer);
+    }
+
+    void ShowState(Manifest? current, string? missing, bool isReady, bool needsNewer)
+    {
         if (job is not null) ShowJob();
-        else if (trouble is not null) state.Say($"{trouble.Message} {trouble.Advice}", trouble.Page is null ? null : "Open the p&age", () => TextLink.Open(trouble.Page!));
-        else if (isRunning) state.Say("The game is running. It goes on when you close this window.");
+        else if (trouble is not null) state.Say($"{trouble.Message} {trouble.Advice}", trouble.Page is null ? null : "Open the p&age", () => TextLink.Open(this, trouble.Page!));
+        else if (isRunning) state.Say(launch?.Notice ?? "The game is running. It goes on when you close this window.");
         else if (missing is not null) state.Say($"{Port.IsMissing(missing).Message} {Port.IsMissing(missing).Advice}", "Get it &again", Get);
-        else if (isWaiting) state.Say("Waiting for the drive with the image of your other disc.");
+        else if (isWaiting) state.Say(Mods.DriveIsSilent);
+        else if (isStarting && !Mods.Looking.IsCompleted) state.Say(Mods.WaitsForDrive ? Mods.DriveIsSilent : "Looking at your mods…", "Play witho&ut mods", () => skip.TrySetResult());
         else if (isReady && lost is not null)
             state.Say(ended == End.Stopped ? $"The game has stopped by itself. {RegionalPage.Sentence(lost)} Choose it again to go on from there, or play without it from your last save."
                 : $"{RegionalPage.Sentence(lost)} You can play without it this time, or choose it again.", "C&hoose again", () => WantsPage?.Invoke(SettingsPage.Regional));
@@ -249,23 +300,59 @@ sealed class GameCard : Card
         else if (ended == End.NotStarted) state.Say("The game did not start. Its message said why.", "Open the &log", OpenLog);
         else if (wasStopped) state.Say("Stopped. What has arrived is kept for the next try.");
         else if (current is null) state.Say(isAsking || Port.Newest is not null ? "The port is not on this PC yet." : "");
-        else if (isReady) state.Say("Ready to play.");
+        else if (launch?.OmittedName is string name) state.Say($"It went well without {name}. Switch it off?", "Switch it o&ff", DisableOmitted);
+        else if (ShowUpdate) state.Say(Mods.Data!.AfterUpdate(current!.Version), "&OK", () => { updated = false; ShowReady(); });
+        else if (isReady && Mods is { EnabledForPlay: true, WaitsForDrive: true, Data: null }) state.Say(Mods.DriveIsSilent);
+        else if (isReady && Mods.EnabledForPlay && Mods.HasFailed) state.Say(Mods.Failure);
+        else if (isReady)
+            state.Say(((Mods.EnabledForPlay ? Mods.Data?.Ready : null) ?? "Ready to play.")
+                + (padModel != "" ? Port.PadHint(Port.PlayerSettings, padModel) : Port.MenuKey is string key ? KeyNames.MenuHint(key) : ""));
         else if (needsNewer) state.Say("To play this disc, get the new version.");
         else if (image?.State is DiscState.Reading or DiscState.Recognised) state.Say("You can play when the check is done.");
         else state.Say($"To play, choose a complete {Game.NamesFor(current)}.");
         loading.Visible = amount.Visible = job is not null;
+    }
 
+    void ShowVersion(Manifest? current, bool isReady, bool needsNewer)
+    {
         if (job is not null) version.Say(Port.Newest is null ? "" : About(Port.Newest.Manifest, Port.Newest.IsTest));
+        else if (ShowUpdate && Port.Versions.Before is Manifest previous)
+            version.Say(About(current!, Port.Versions.IsTest), $"&Back to {previous.Version}", GoBack);
         else if (current is not null && ended == End.Stopped && Port.Versions.Before is Manifest old && RunsWith(old))
-            version.Say($"This was the first time with version {current.Version}.", $"&Back to {old.Version}", () => { Port.GoBack(); ended = End.Normal; RefreshPort(); });
+            version.Say($"This was the first time with version {current.Version}.", $"&Back to {old.Version}", GoBack);
         else if (needsNewer) version.Say($"Version {current!.Version} is on this PC. Your saves and settings stay as they are.");
         else if (Port.Newer is Offer newer) version.Say($"There is a newer version: {newer.Manifest.Version}{(newer.IsTest ? ", a test version" : "")}.", $"&Get it{SizeOf(newer)}", Get);
         else if (Port.Newest?.TooNew is PortVersion number && (current is null || number.CompareTo(current.Number) > 0))
-            version.Say($"There is a newer version: {number}. It needs a newer launcher.", "Get the lau&ncher", () => TextLink.Open(NewerFormat.Launcher));
+            version.Say($"There is a newer version: {number}. It needs a newer launcher.", "Get the lau&ncher", () => TextLink.Open(this, NewerFormat.Launcher));
         else if (current is not null && Port.Newest is null && !isAsking && image?.State == DiscState.Complete && !isReady)
             version.Say(About(current, Port.Versions.IsTest), "Loo&k for a newer one", () => { trouble = null; _ = Ask(byHand: true); });
         else if (current is not null) version.Say(About(current, Port.Versions.IsTest));
         else version.Say(Port.Newest is Offer offer ? About(offer.Manifest, offer.IsTest) : "");
+    }
+
+    // The button that was there may be gone. Play is what comes next.
+    void ShowReady()
+    {
+        RefreshPort();
+        if (main.Enabled) main.Focus();
+    }
+
+    bool ShowUpdate => updated && !isRunning && Port.Versions.Before is not null && Mods.Data?.List.On.Length > 0;
+
+    async void GoBack()
+    {
+        if (isRunning || job is not null) return;
+        (ended, updated) = (End.Normal, false);
+        await Tidy(Port.GoBack);
+        ShowReady();
+    }
+
+    async void DisableOmitted()
+    {
+        if (launch?.OmittedId is not string id) return;
+        trouble = await Mods.Edit(list => list.Switch(id, false));
+        if (trouble is null) launch = null;
+        if (!IsDisposed) ShowReady();
     }
 
     static string SizeOf(Offer? offer) => offer is null ? "" : $" ({Trouble.Size(offer.Manifest.Archive!.Size)})";
@@ -290,25 +377,43 @@ sealed class GameCard : Card
 
     void Get() => Work(Port.GetAsync);
 
-    void ChooseArchive()
+    async void ChooseArchive()
     {
         if (job is not null) return;
         using var dialog = new OpenFileDialog { Filter = $"{Game.Port} (*.zip)|*.zip|All files (*.*)|*.*" };
         dialog.Title = $"Choose a file {Game.Port}-…-windows-x64.zip";
-        if (dialog.ShowDialog(this) == DialogResult.OK) Install(dialog.FileName);
+        if (await FilePage.Open(this, dialog, FileKind.Zip)) Install(dialog.FileName);
     }
 
-    public void Install(string archive) => Work((progress, cancel) => Port.InstallAsync(archive, progress, cancel));
+    public async void Install(string archive)
+    {
+        if (await Task.Run(() => ModArchive.Look(archive)) == Given.Mod) ModChosen?.Invoke(archive);
+        else Work((progress, cancel) => Port.InstallAsync(archive, progress, cancel));
+    }
+
+    /// <summary>The player has a mod, and the port on this PC knows none.</summary>
+    public void SayNoMods()
+    {
+        trouble = new Trouble($"Mods need version {Port.FirstWithMods} of the port or a newer one.",
+            Port.Versions.Current is null ? "Get the port first, then drop the mod again." : "Get the newest version, then drop the mod again.");
+        RefreshPort();
+    }
+
+    /// <summary>The version of the port that is on its way. This ends when it is in use, or when it is clear that it will not be.</summary>
+    public Task Working { get; private set; } = Task.CompletedTask;
 
     async void Work(Func<Progress, CancellationToken, Task> task)
     {
-        if (job is not null) return;
+        if (job is null) await (Working = WorkAsync(task));
+    }
+
+    async Task WorkAsync(Func<Progress, CancellationToken, Task> task)
+    {
         (job, stop, trouble, wasStopped, ended) = (new Progress(), new CancellationTokenSource(), null, false, End.Normal);
         RefreshPort();
         state.Button.Focus();
         try
         {
-            await tidying;
             await task(job, stop.Token);
         }
         catch (Trouble e) { trouble = e; }
@@ -316,6 +421,7 @@ sealed class GameCard : Card
         bool hadFocus = ContainsFocus;
         stop.Dispose();
         (job, stop) = (null, null);
+        updated = !wasStopped && trouble is null && Port.Versions.Before is not null;
         RefreshPort();
         LookForSecondDisc();
         if (hadFocus) (main.Enabled ? main : choose).Focus();
@@ -324,9 +430,10 @@ sealed class GameCard : Card
     async void Play()
     {
         bool onlyAmerican = lost is not null;  // that is what the button has said
-        (trouble, ended, wasStopped, isStarting) = (null, End.Normal, false, true);
+        (trouble, ended, wasStopped, isStarting, skip, launch) = (null, End.Normal, false, true, new(), null);
         RefreshPort();
         var disc = image!;
+        await Port.Changing;
         // A drive can have gone since the last look. Then nothing starts, and the button says something else.
         var look = onlyAmerican ? Task.FromResult(lost) : Port.LostWithAsync(disc);
         if (await Task.WhenAny(look, Task.Delay(500)) != look)
@@ -334,34 +441,47 @@ sealed class GameCard : Card
             isWaiting = true;
             RefreshPort();
         }
-        (lost, isStarting, isWaiting) = (await look, false, false);
+        (lost, isWaiting) = (await look, false);
         if (image == disc && !isRunning && (onlyAmerican || lost is null))
         {
             try
             {
-                Watch(Port.Start(disc, onlyAmerican));
-                return;
+                var next = await ModLaunch.Choose(Port, ModsPage.Question, skip.Task, page => WantsPage?.Invoke(page), OpenLog);
+                if (next is not null && !IsDisposed && image == disc && !isRunning && job is null)
+                {
+                    updated = false;
+                    isStarting = false;
+                    var game = Port.Start(disc, onlyAmerican, next);
+                    launch = next;
+                    Watch(game);
+                    return;
+                }
             }
-            catch (Trouble e) { trouble = e; }
+            catch (Exception e) when (e is Trouble or IOException or UnauthorizedAccessException) { trouble = Trouble.WithFiles(e, Port.PlayerFolder); }
         }
-        RefreshPort();
-        if (main.Enabled) main.Focus();
+        isStarting = false;
+        ShowReady();
     }
 
     // The game is a program of its own: it goes on when the launcher is closed.
     async void Watch(RunningGame game)
     {
-        (isRunning, trouble) = (true, null);
+        trouble = null;
+        Mods.SetRunning(true);
         RefreshPort();
         ended = await Port.EndOfAsync(game);
-        isRunning = false;
+        if (ended != End.Normal) launch = null;
+        Mods.SetRunning(false);
+        Mods.RefreshAnswer();
         RefreshPort();
-        if (ContainsFocus && main.Enabled) main.Focus();
+        // Select Play for the return from the game without bringing this window to the front.
+        if (main.Enabled && FindForm() is MainWindow { Current: null } window && (ContainsFocus || window.Pads.InUse))
+            window.ActiveControl = main;
     }
 
     void OpenLog()
     {
-        if (Port.LastLog is string folder) TextLink.Open(folder);
+        if (Port.LastLog is string folder) TextLink.Open(this, folder);
     }
 
     protected override void OnPaintBackground(PaintEventArgs e)
@@ -371,7 +491,7 @@ sealed class GameCard : Card
         e.Graphics.FillRectangle(mark, choose.Left, answer.Top, LogicalToDeviceUnits(4), advice.Bottom - answer.Top);
     }
 
-    // The colour only repeats what the text beside it says.
+    // The color only repeats what the text beside it says.
     Color MarkColor => image?.State switch
     {
         null or DiscState.Reading or DiscState.Recognised => SystemColors.ControlDark,

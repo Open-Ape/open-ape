@@ -5,6 +5,13 @@ using System.Windows.Forms.Automation;
 
 namespace OpenApe;
 
+/// <summary>Spacing assigned after WinForms has scaled the window.</summary>
+static class ControlSpacing
+{
+    public static Padding Spacing(this Control owner, int left, int top, int right, int bottom) =>
+        new(owner.LogicalToDeviceUnits(left), owner.LogicalToDeviceUnits(top), owner.LogicalToDeviceUnits(right), owner.LogicalToDeviceUnits(bottom));
+}
+
 /// <summary>A panel with round corners.</summary>
 class Card : TableLayoutPanel
 {
@@ -88,27 +95,43 @@ sealed class Line : TableLayoutPanel
 /// <summary>A link. The framework gives it no access key, and in dark mode a blue that is hard to read.</summary>
 sealed class TextLink : LinkLabel
 {
-    public TextLink(string text, Action go)
+    public TextLink(string text, Action go) : this(text, _ => go()) { }
+
+    TextLink(string text, Action<TextLink> go)
     {
         Text = text;
         AutoSize = true;
-        Margin = new Padding(0, 0, 20, 0);
+        Margin = new Padding(0, 0, 14, 0);
         LinkColor = ActiveLinkColor = Application.IsDarkModeEnabled ? Color.LightSkyBlue : SystemColors.HotTrack;
-        LinkClicked += (_, _) => go();
+        LinkClicked += (_, _) => go(this);
     }
 
-    public static TextLink ToPage(string text, string page) => new(text, () => Open(page));
+    public static TextLink ToPage(string text, string page) => new(text, link => Open(link, page));
+
+    public static void Open(Control owner, string what, bool reveal = false)
+    {
+        if (owner.FindForm() is MainWindow window) window.OpenOutside(what, reveal);
+    }
 
     /// <summary>Opens a web page or a folder with the program that Windows has for it.</summary>
-    public static void Open(string what)
+    internal static void Start(string what, bool reveal)
     {
+        if (reveal) { Reveal(what); return; }
         try { Process.Start(new ProcessStartInfo(what) { UseShellExecute = true })?.Dispose(); }
         catch (Win32Exception) { }  // no browser: Windows has already said so
     }
 
+    /// <summary>Shows a folder in the one that it lies in.</summary>
+    static void Reveal(string folder)
+    {
+        string explorer = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
+        try { Process.Start(explorer, $"/select,\"{folder}\"").Dispose(); }
+        catch (Win32Exception) { }
+    }
+
     protected override bool ProcessMnemonic(char key)
     {
-        if (!CanSelect || !IsMnemonic(key, Text)) return false;
+        if (!UseMnemonic || !CanSelect || !IsMnemonic(key, Text)) return false;
         OnLinkClicked(new LinkLabelLinkClickedEventArgs(Links[0]));
         return true;
     }
@@ -139,5 +162,5 @@ sealed class PathLabel : Label
     protected override void OnMouseEnter(EventArgs e) { }
 
     protected override void OnPaint(PaintEventArgs e) => TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, ForeColor,
-        TextFormatFlags.PathEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
+        TextFormatFlags.PathEllipsis | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter);
 }

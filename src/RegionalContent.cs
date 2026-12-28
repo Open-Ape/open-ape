@@ -59,6 +59,22 @@ static class RegionalContent
     public static Disc? In(Game game, SecondDisc second) =>
         game.Discs.FirstOrDefault(d => d.Runs != Runs.Never && d.Boot.StartsWith(second.Boot, StringComparison.Ordinal));
 
+    /// <summary>Whether this is a whole image of that disc, as far as the quick look can tell. The port looks again at each start.</summary>
+    public static bool IsOf(Game game, SecondDisc second, DiscImage image) => image.State == DiscState.Recognised && image.Disc == In(game, second);
+
+    /// <summary>What a file is that cannot be taken, and what is needed.</summary>
+    public static Trouble IsNot(Game game, DiscImage image, params SecondDisc[] wanted)
+    {
+        const double mega = 1 << 20;
+        string what = image.State switch
+        {
+            DiscState.Recognised => $"This is the {image.Disc!.Name}.",
+            DiscState.Damaged when image.Size < image.Disc!.Size => $"This image of the {image.Disc.Name} is not complete: {image.Size / mega:N0} of {image.Disc.Size / mega:N0} MB are there.",
+            _ => GameCard.Describe(game, image, null).Answer,
+        };
+        return new(what, $"Choose a complete image of the {string.Join(" or the ", wanted.Select(w => w.Name))} version. Nothing was changed.");
+    }
+
     /// <summary>
     /// The first image that the settings need and that is not there, or not whole. It only asks for the size of the file: the port looks closer.
     /// The image can be on a drive that is asleep or on a computer that does not answer, so the answer can take half a minute. The settings are read
@@ -89,7 +105,7 @@ static class RegionalContent
     /// <summary>Everything as on the American disc. The places of the other images stay for the next time.</summary>
     public static void UseAmerican(PortSettings settings)
     {
-        foreach (var what in Choices.Append(Costumes))
-            if (settings.Get("game", what.Key) is string now && now != what.Own) settings.Set("game", what.Key, what.Own);
+        settings.SetAll(Choices.Append(Costumes).Where(what => settings.Get("game", what.Key) is string now && now != what.Own)
+            .Select(what => ("game", what.Key, (string?)what.Own)));
     }
 }

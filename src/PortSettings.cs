@@ -10,7 +10,7 @@ namespace OpenApe;
 sealed class PortSettings
 {
     // What follows a value is a note, but not in these parts: folders may have such letters in their names.
-    static readonly string[] WithTexts = ["game", "log", "tests"];
+    static readonly string[] WithTexts = ["game", "log", "mods", "tests"];
 
     // One letter for each byte, so that a broken letter in the file comes out as it was.
     static readonly Encoding Bytes = Encoding.Latin1;
@@ -19,6 +19,8 @@ sealed class PortSettings
     sealed record Line(string Section, string Name, string Before, string Value, string After);
 
     readonly string? template;
+    string? usual;
+    List<Line>? defaults;
 
     /// <param name="file">The file of the player. It does not have to be there yet.</param>
     /// <param name="template">The file with all usual settings that comes with the port.</param>
@@ -33,13 +35,32 @@ sealed class PortSettings
     public string Folder => Path.GetDirectoryName(FilePath)!;
 
     /// <summary>Whether the port has such a setting. An older or newer version can have fewer or others.</summary>
-    public bool Has(string section, string name) => Find(Lines(ReadOwn()), section, name, null) is not null || Find(Lines(ReadUsual()), section, name, null) is not null;
+    public bool Has(string section, string name) => Find(Lines(ReadOwn()), section, name, null) is not null || Find(Defaults, section, name, null) is not null;
 
     /// <summary>The value that counts: the last one of the player that makes sense, or else the usual one.</summary>
     public string? Get(string section, string name, Func<string, bool>? makesSense = null) =>
         Find(Lines(ReadOwn()), section, name, makesSense)?.Value ?? Usual(section, name);
 
-    public string? Usual(string section, string name) => Find(Lines(ReadUsual()), section, name, null)?.Value;
+    public string? Usual(string section, string name) => Find(Defaults, section, name, null)?.Value;
+
+    /// <summary>One value for each name. A controller's own lines override those for all controllers, regardless of order.</summary>
+    public IEnumerable<string> All(string section, string? specific = null) => Defaults.Concat(Lines(ReadOwn()))
+        .Where(l => l.Name != "" && (l.Section == section || l.Section == specific))
+        .GroupBy(l => l.Name).Select(lines => (lines.LastOrDefault(l => l.Section == specific) ?? lines.Last()).Value);
+
+    /// <summary>The last value in the file of the player that makes sense, or nothing.</summary>
+    public delegate string? Lookup(string section, string name, Func<string, bool> makesSense);
+
+    /// <summary>The file as it is now, for many questions in a row. The usual values are not in it: the program itself lists them.</summary>
+    public Lookup ReadValues()
+    {
+        var lines = Lines(ReadOwn());
+        return (section, name, makesSense) => Find(lines, section, name, makesSense)?.Value;
+    }
+
+    /// <summary>The models of controllers that have a part of their own, [controller dualsense].</summary>
+    public IEnumerable<string> ControllerModels() => Lines(ReadOwn()).Select(l => l.Section).Distinct()
+        .Where(s => s.StartsWith("controller ", StringComparison.Ordinal)).Select(s => s["controller ".Length..].Trim());
 
     /// <summary>A value that is a single word, as the port reads it: a note may stand behind it, and for yes and no there are several words.</summary>
     public static string? Word(string? value) => value?.Split(';', '#')[0].Trim().ToLowerInvariant() switch
@@ -53,7 +74,12 @@ sealed class PortSettings
     public string FolderIn(string section, string name, string usual) =>
         Path.GetFullPath(Get(section, name) is { Length: > 0 } value ? value : usual, Folder);
 
-    public string Cards => FolderIn("game", "cards", "cards");
+    // Empty explicitly disables memory cards. Only a missing setting gets the default.
+    public string Cards => Get("game", "cards") switch { "" => "", var value => Path.GetFullPath(value ?? "cards", Folder) };
+
+    public string Mods => Path.TrimEndingDirectorySeparator(FolderIn("mods", "folder", "mods"));
+
+    public bool ModsOn => Word(Get("mods", "on", word => Word(word) is "yes" or "no")) != "no";
 
     public string Logs => FolderIn("log", "folder", "logs");
 
@@ -69,27 +95,61 @@ sealed class PortSettings
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Path.GetDirectoryName(file)!); }
     }
 
-    public void Set(string section, string name, string value)
+    public void Set(string section, string name, string value) => SetAll([(section, name, value)]);
+
+    /// <summary>Several values in one go: afterwards either all of them stand in the file or none.</summary>
+    public void SetAll(IEnumerable<(string Section, string Name, string? Value)> changes)
     {
+        var edits = changes.ToArray();
+        string Edited(string text) => edits.Aggregate(text, (now, edit) => Change(now, edit.Section, edit.Name, edit.Value));
+        if (edits.Length == 0 || ReadOwn() is string same && Edited(same) == same) return;
         try
         {
-            // Read again each time: the player may have the same file open in an editor.
-            var fresh = FilePath + ".new";
             Directory.CreateDirectory(Folder);
-            File.WriteAllBytes(fresh, Bytes.GetBytes(Change(ReadOwn() ?? ReadUsual() ?? "", section, name, value)));
-            File.Move(fresh, FilePath, overwrite: true);
+            using var turn = Files.TakeTurn(FilePath);
+            // Read again under the lock. The game may just have changed other lines.
+            Files.Replace(FilePath, Bytes.GetBytes(Edited(ReadOwn() ?? ReadUsual() ?? "")));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Folder); }
+    }
+
+    // The caller holds the list lock. Roll permission back on a failed tick, even if a list from outside already said "on".
+    public void AllowCode(Mod mod, Action writeList)
+    {
+        if (!mod.Asks || !Manifest.IsModId(mod.Id) || !IsCodeSum(mod.CodeSum)) throw new InvalidDataException();
+        Directory.CreateDirectory(Folder);
+        using var turn = Files.TakeTurn(FilePath);
+        string? previous = ReadOwn();
+        string text = Change(previous ?? ReadUsual() ?? "", "allowed code", mod.Id, mod.CodeSum);
+        Files.Replace(FilePath, Bytes.GetBytes(text));
+        try { writeList(); }
+        catch
         {
-            throw Trouble.WithFiles(e, Folder);
+            if (previous is null) File.Delete(FilePath);
+            else Files.Replace(FilePath, Bytes.GetBytes(previous));
+            throw;
         }
     }
 
+    public static bool IsCodeSum(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigitLower);
+
     /// <summary>The same text with another value. The last line with this name counts, so that one is changed.</summary>
-    static string Change(string text, string section, string name, string value)
+    static string Change(string text, string section, string name, string? value)
     {
         var lines = Lines(text);
         var all = text.Split('\n').ToList();
+        // Without a value the usual one counts again, so no line with this name may stay. What the player has noted behind it does.
+        if (value is null)
+        {
+            for (int i = lines.Count - 1; i >= 0; i--)
+            {
+                if (lines[i].Section != section || lines[i].Name != name) continue;
+                if (lines[i].After.Trim() != "") all[i] = lines[i].After.TrimStart(' ', '\t');
+                else if (i < all.Count - 1) all.RemoveAt(i);
+                else all[i] = "";  // the last line, and nothing ends it
+            }
+            return string.Join('\n', all);
+        }
         string end = text.Contains('\n') && !text.Contains("\r\n") ? "" : "\r";  // what stands before the \n
         value = Bytes.GetString(Encoding.UTF8.GetBytes(value));
         if (lines.FindLastIndex(l => l.Section == section && l.Name == name) is >= 0 and var at)
@@ -118,12 +178,14 @@ sealed class PortSettings
 
     string? ReadOwn() => Read(FilePath);
 
-    string? ReadUsual() => template is null ? null : Read(template);
+    // The template belongs to a single installation. Only the player's file can change while that version is in use.
+    string? ReadUsual() => template is null ? null : usual ??= Read(template);
+    List<Line> Defaults => defaults ??= Lines(ReadUsual());
 
     static string? Read(string file)
     {
         byte[] bytes;
-        try { bytes = File.ReadAllBytes(file); }
+        try { bytes = Files.Patiently(() => File.ReadAllBytes(file)); }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -153,6 +215,7 @@ sealed class PortSettings
             if (content is ['[', ..])
             {
                 section = content.EndsWith(']') ? content[1..^1].Trim(' ', '\t', '\r').ToLowerInvariant() : "";
+                if (section.StartsWith("controller ", StringComparison.Ordinal)) section = "controller " + section["controller ".Length..].TrimStart(' ', '\t');
                 lines.Add(new(section, "", whole, "", ""));
                 continue;
             }

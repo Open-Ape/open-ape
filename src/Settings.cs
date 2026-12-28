@@ -36,14 +36,14 @@ sealed class Settings
     public Settings(string file)
     {
         this.file = file;
-        try
-        {
-            choices = JsonSerializer.Deserialize<Dictionary<string, Choice?>>(File.ReadAllText(file), Json) ?? [];
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException)
-        {
-            choices = [];
-        }
+        try { choices = Read(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { choices = []; }
+    }
+
+    Dictionary<string, Choice?> Read()
+    {
+        try { return JsonSerializer.Deserialize<Dictionary<string, Choice?>>(Files.Patiently(() => File.ReadAllText(file)), Json) ?? []; }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException) { return []; }
     }
 
     public string? PathFor(Game game) => Of(game).Path;
@@ -53,38 +53,53 @@ sealed class Settings
         choices.Values.OfType<Choice>().SelectMany(c => (c.Earlier ?? []).OfType<Checked>().Prepend(Of(c)))
             .FirstOrDefault(c => (c.Path, c.Size, c.Changed) == (image.FilePath, image.Size, image.Changed))?.Md5;
 
+    /// <summary>The image of this disc that was complete when it was last played or checked. It may be gone by now.</summary>
+    public string? PathOf(Game game, Disc disc) =>
+        (Of(game).Earlier ?? []).OfType<Checked>().Prepend(Of(Of(game))).FirstOrDefault(c => c.Md5 == disc.Md5)?.Path;
+
     static Checked Of(Choice c) => new(c.Path, c.Size, c.Changed, c.Md5);
 
+    // Forget the earlier image too, so the next check does not immediately choose it again.
+    public void ForgetEarlier(Game game, Disc disc)
+    {
+        Change(game, choice => choice with { Earlier = [.. (choice.Earlier ?? []).OfType<Checked>().Where(c => c.Md5 != disc.Md5)] });
+    }
+
     // A bad copy is checked again next time: a better one put in its place has the same size and often the same time stamp.
-    public void Remember(Game game, DiscImage image) => Change(game, Of(game) with
+    public void Remember(Game game, DiscImage image) => Change(game, choice => choice with
     {
         Path = image.FilePath, Size = image.Size, Changed = image.Changed, Md5 = image.State == DiscState.Complete ? image.Md5 : null,
-        Earlier = [.. (Of(game).Earlier ?? []).OfType<Checked>().Prepend(Of(Of(game))).Where(c => c.Md5 is not null && c.Path != image.FilePath).DistinctBy(c => c.Path).Take(KeptSums)],
+        Earlier = [.. (choice.Earlier ?? []).OfType<Checked>().Prepend(Of(choice)).Where(c => c.Md5 is not null && c.Path != image.FilePath).DistinctBy(c => c.Path).Take(KeptSums)],
     });
 
     /// <summary>The folder with the player's settings, saves and logs, if it is not the usual one.</summary>
     public string? FolderFor(Game game) => Of(game).Folder;
 
-    public void SetFolder(Game game, string? folder) => Change(game, Of(game) with { Folder = folder });
+    public void SetFolder(Game game, string? folder) => Change(game, choice => choice with { Folder = folder }, required: true);
 
     /// <summary>Whether to ask GitHub for a newer version at every start.</summary>
     public bool AsksFor(Game game) => Of(game).Ask;
 
-    public void SetAsks(Game game, bool ask) => Change(game, Of(game) with { Ask = ask });
+    public void SetAsks(Game game, bool ask) => Change(game, choice => choice with { Ask = ask });
 
     Choice Of(Game game) => choices.GetValueOrDefault(game.Name) ?? new();
 
-    void Change(Game game, Choice choice)
+    void Change(Game game, Func<Choice, Choice> edit, bool required = false)
     {
-        choices[game.Name] = choice;
+        string folder = Path.GetDirectoryName(file)!;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, JsonSerializer.Serialize(choices, Json));
+            Directory.CreateDirectory(folder);
+            using var turn = Files.TakeTurn(file);
+            var latest = Read();
+            latest[game.Name] = edit(latest.GetValueOrDefault(game.Name) ?? new());
+            Files.Replace(file, JsonSerializer.SerializeToUtf8Bytes(latest, Json));
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or Trouble)
         {
-            // It has to be chosen again next time. That is no reason to disturb anyone now.
+            // A disc can be chosen again. A folder must be saved before it can become the active one.
+            if (required) throw Trouble.WithFiles(e, folder);
         }
+        choices[game.Name] = edit(Of(game));
     }
 }

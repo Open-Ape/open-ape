@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "new-game-plus",
+  "name": "New Game Plus",
+  "version": "1.0.0",
+  "author": "Open-Ape",
+  "game": "ape-escape-3",
+  "discs": ["us", "eu", "jp"],
+  "changes": "mode",
+  "from_disc": {"disc": "jp", "what": "Four cut rooms (pirate harbor, fishing village, vent tunnel, twins' room)", "needed": false},
+  "about": "Adds a second story to the main menu: the whole game with everything the makers cut, restored and finished. New Game stays the original.",
+  "settings": [
+    {"key": "carry", "kind": "choice", "name": "What comes along", "usual": "nothing", "choices": [["nothing", "Nothing"], ["gear", "Gadgets and morphs"], ["collection", "Gadgets, morphs, coins and purchases"], ["password", "All gear, mini games, DVDs and 9,999 coins"]], "about": "Start with nothing, bring gear or purchases from your last story, or get all gear without a save.", "group": "Your new story"},
+    {"key": "faces", "kind": "tick", "name": "New faces", "usual": true, "about": "Seven extra monkeys. With the hall and Lost places you can find 16 in all. They never block the finale.", "group": "What is in it"},
+    {"key": "lost", "from_disc": true, "kind": "tick", "name": "Lost places", "usual": true, "about": "Not included without the Japanese disc: Four cut rooms (pirate harbor, fishing village, vent tunnel, twins' room). Everything else works with the disc you have.", "group": "What is in it"},
+    {"key": "hall", "kind": "tick", "name": "The hall in the space station", "usual": true, "about": "A robot boxing match and three monkeys behind the ring's great door. Catch the film crew for 100 coins.", "group": "What is in it"},
+    {"key": "battles", "kind": "tick", "name": "Bigger battles", "usual": true, "about": "Three robot machines pay three coins each. A tank, a blue phone and 30 coins wait in the snow.", "group": "What is in it"},
+    {"key": "aki", "kind": "tick", "name": "Aki's gadgets", "usual": true, "about": "Eight blue phone spots, an energy machine and a wheel that drops ten coins.", "group": "What is in it"},
+    {"key": "world", "kind": "tick", "name": "A livelier world", "usual": true, "about": "Fireworks over the castle, arrows on the road, a kite that flies, and other small touches.", "group": "What is in it"},
+    {"key": "fights", "kind": "tick", "name": "Robot taunts and dragon moves", "usual": true, "about": "Some robots taunt you at the edge of their territory. White's dragon can flinch and sneeze.", "group": "What is in it"},
+    {"key": "sounds", "kind": "tick", "name": "Missing sounds", "usual": true, "about": "Hear car jumps, a fishing splash and the robot's boost returning. The last coin digit slides into place.", "group": "What is in it"},
+    {"key": "survival", "kind": "tick", "name": "Survival on the title screen", "usual": true, "about": "Play it before you finish the story. You have all gadgets and morphs, and no spare lives.", "group": "Extras"},
+    {"key": "second_pad", "kind": "tick", "name": "Mesal Gear Solid for two", "usual": false, "about": "Player two taps the D-pad to pick the final boss's attacks. Wait two seconds and the boss chooses.", "group": "Extras"},
+    {"key": "sunlight", "kind": "tick", "name": "Sunlight in Hide-N-Seek Forest", "usual": false, "about": "Sunlight shines through the trees. You may see gaps in the light.", "group": "Extras"},
+    {"key": "trials", "kind": "tick", "name": "Time Attack ahead of the story", "usual": false, "about": "On the Warp Pad, pick a later stage and press Start. You borrow all gear, and nothing from the race is kept.", "group": "Extras"},
+    {"key": "sight", "kind": "tick", "name": "Monkeys see 25% farther", "usual": false, "about": "Monkeys can spot you sooner during the story.", "group": "Extras"}
+  ]
+}
