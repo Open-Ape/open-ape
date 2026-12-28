@@ -21,7 +21,10 @@ sealed class GameCard : Card
     CancellationTokenSource? stop;
     Trouble? trouble;           // with the last job or start
     bool wasStopped;            // the last job, by the player
-    bool isRunning, isAsking;
+    bool isRunning, isStarting, isAsking;
+    bool isWaiting;             // for a drive with a second image, before the start
+    LostDisc? lost;             // a second image that the settings need
+    int looks;
     Task tidying = Task.CompletedTask;
     End ended;
 
@@ -68,7 +71,7 @@ sealed class GameCard : Card
         }
 
         choose.Click += (_, _) => Choose();
-        main.Click += (_, _) => { if (Port.Versions.Current is null) Get(); else Play(); };
+        main.Click += (_, _) => { if (Port.Versions.Current is null || NeedsNewer) Get(); else Play(); };
         // The window looks at the work, not the other way round: work that calls a window that is just closing would crash.
         clock.Tick += (_, _) => { checking.Value = percent; ShowJob(); };
         SettingsPage = new SettingsPage(game, port, settings);
@@ -96,12 +99,27 @@ sealed class GameCard : Card
     {
         LookForGame();
         await (tidying = Task.Run(Port.CleanUp));
-        if (!settings.AsksFor(Game)) return;
+        if (settings.AsksFor(Game)) await Ask(byHand: false);
+    }
+
+    async Task Ask(bool byHand)
+    {
         isAsking = true;
+        RefreshPort();
         try { await Port.AskAsync(CancellationToken.None); }
-        // Whoever has the port can play without a network. Only somebody who still needs it is told.
-        catch (Trouble e) { if (Port.Versions.Current is null && job is null) trouble = e; }
+        // Whoever has the port can play without a network. Only somebody who still needs it, or who has asked for a newer one, is told.
+        catch (Trouble e) { if ((byHand || Port.Versions.Current is null) && job is null) trouble = e; }
         isAsking = false;
+        RefreshPort();
+    }
+
+    // Also the image of the second disc can be on a drive that is asleep, so nobody waits for the answer here.
+    async void LookForSecondDisc()
+    {
+        (int turn, var shown) = (++looks, image);
+        var found = await Port.LostWithAsync(shown);
+        if (turn != looks || found == lost) return;
+        lost = found;
         RefreshPort();
     }
 
@@ -135,25 +153,32 @@ sealed class GameCard : Card
     void Present(DiscImage? shown)
     {
         image = shown;
+        if (Port.Versions.Current is not null) trouble = null;  // it was about another disc
+        SettingsPage.Regional.PrimaryDisc = shown?.Disc;
         if (image?.State != DiscState.Reading) before = image;
         if (image?.Game == Game) settings.Remember(Game, image);
         fileName.Visible = image is not null;
         fileName.Show(image?.FilePath, onlyName: true);
         checking.Value = percent = 0;
+        lost = null;
         RefreshPort();
+        LookForSecondDisc();
         if (main.Enabled && choose.Focused) main.Focus();  // Enter now goes on
         Invalidate();
     }
 
     /// <summary>One sentence about the image, and one that says what follows from it.</summary>
-    public static (string Answer, string Advice) Describe(Game game, DiscImage? image, Manifest? port)
+    /// <param name="here">The version of the port on this PC, or nothing.</param>
+    /// <param name="newest">The newest one that can be loaded, once GitHub has answered. Without a port on this PC it is the one that counts.</param>
+    public static (string Answer, string Advice) Describe(Game game, DiscImage? image, Manifest? here, Manifest? newest = null)
     {
-        string first = game.First.Name;
+        var port = here ?? newest;
+        string playable = game.NamesFor(port);
         string? name = image?.Disc?.Name;
         string chooseThis = $"Choose the .iso file made from your own {game.Name} disc.";
         return image?.State switch
         {
-            null => (chooseThis, "You can also drop it on this window."),
+            null => (chooseThis, $"The {playable} will do. You can also drop it on this window."),
             DiscState.Reading => ("The disc image is being read.", "This takes a moment if the drive was asleep."),
             DiscState.Missing => ("This file cannot be found.", "Connect the drive it was on, or choose the image again."),
             DiscState.InUse => ("Another program is using this file.", "Close that program, then choose the image again."),
@@ -164,13 +189,17 @@ sealed class GameCard : Card
             DiscState.NoGame => ("There is no PlayStation 2 game in this disc image.", chooseThis),
             DiscState.OtherGame when image.Serial is null => ("This is another game or an unknown version.", chooseThis),
             DiscState.OtherGame => ($"This is another game or an unknown version ({image.Serial}).", chooseThis),
-            DiscState.NotForPlay => ($"This is the {name}, not the game from the shops.", $"Choose an image of the {first}."),
+            DiscState.NotForPlay => ($"This is the {name}, not the game from the shops.", $"Choose an image of the {playable}."),
             DiscState.Damaged => ($"This is the {name}, but it is damaged or changed.",
                 "Copy the file again, or make a new image from your disc."),
             DiscState.Recognised => (image.Disc!.ProgramSha1 is null ? "It is not certain yet which version this is." : $"This is the {name}.",
                 "The whole file is being checked. A good copy needs this only once."),
             DiscState.Complete when image.Disc!.RunsWith(port) == Runs.Now => ($"This is the {name}, and the copy is complete.", "The port runs this version."),
-            _ => ($"This is the {name}, and the copy is complete.", $"The port is made for the {first} first. This one comes later."),
+            _ => ($"This is the {name}, and the copy is complete.",
+                here is not null && newest is not null && newest.Number.CompareTo(here.Number) > 0 && image.Disc!.RunsWith(newest) == Runs.Now
+                    ? $"Version {here.Version} of the port cannot run it yet, but the new version {newest.Version} can."
+                : here is not null && newest is null ? $"Version {here.Version} of the port cannot run it. Perhaps a newer one can."
+                : $"The port runs the {playable} so far, but not this one."),
         };
     }
 
@@ -179,20 +208,27 @@ sealed class GameCard : Card
     {
         if (!isRunning && Port.FindRunning() is RunningGame game) Watch(game);
         else RefreshPort();
+        LookForSecondDisc();
     }
+
+    bool RunsWith(Manifest? port) => image?.State == DiscState.Complete && image.Disc!.RunsWith(port) == Runs.Now;
+
+    /// <summary>The port on this PC is too old for the disc, and the newest one is not.</summary>
+    bool NeedsNewer => Port.Versions.Current is Manifest here && !RunsWith(here) && Port.Newer is Offer newer && RunsWith(newer.Manifest);
 
     /// <summary>Decides from everything that is known what the card says and which button does what.</summary>
     void RefreshPort()
     {
         var current = Port.Versions.Current;
-        (answer.Text, advice.Text) = Describe(Game, image, current);
+        (answer.Text, advice.Text) = Describe(Game, image, current, Port.Newest?.Manifest);
         checking.Visible = image?.State == DiscState.Recognised;
         clock.Enabled = checking.Visible || job is not null;
 
         string? missing = isRunning ? null : Port.Versions.Missing;
-        bool isReady = image?.State == DiscState.Complete && image.Disc!.RunsWith(current) == Runs.Now;
+        bool isReady = RunsWith(current), needsNewer = NeedsNewer;
         (string text, main.Enabled) = isRunning ? ("Is running", false)
-            : current is not null ? ("&Play", isReady && missing is null)
+            : needsNewer ? job is not null ? ($"Getting version {Port.Newer!.Manifest.Version}…", false) : ($"&Get version {Port.Newer!.Manifest.Version}{SizeOf(Port.Newer)}", true)
+            : current is not null ? (lost is null ? "&Play" : "&Play with American content", isReady && missing is null && !isStarting)
             : job is not null ? ($"Getting {Game.Name}…", false)
             : ($"&Get {Game.Name}{SizeOf(Port.Newest)}", true);
         main.Text = text;
@@ -202,22 +238,32 @@ sealed class GameCard : Card
         works.Visible = !tested.Visible;
 
         if (job is not null) ShowJob();
-        else if (trouble is not null) state.Say($"{trouble.Message} {trouble.Advice}", trouble.Page is null ? null : "&Open the page", () => TextLink.Open(trouble.Page!));
+        else if (trouble is not null) state.Say($"{trouble.Message} {trouble.Advice}", trouble.Page is null ? null : "Open the p&age", () => TextLink.Open(trouble.Page!));
         else if (isRunning) state.Say("The game is running. It goes on when you close this window.");
         else if (missing is not null) state.Say($"{Port.IsMissing(missing).Message} {Port.IsMissing(missing).Advice}", "Get it &again", Get);
+        else if (isWaiting) state.Say("Waiting for the drive with the image of your other disc.");
+        else if (isReady && lost is not null)
+            state.Say(ended == End.Stopped ? $"The game has stopped by itself. {RegionalPage.Sentence(lost)} Choose it again to go on from there, or play without it from your last save."
+                : $"{RegionalPage.Sentence(lost)} You can play without it this time, or choose it again.", "C&hoose again", () => WantsPage?.Invoke(SettingsPage.Regional));
         else if (ended == End.Stopped) state.Say("The game has stopped by itself. Press Play again: it may offer to go on from there.", "Open the &log", OpenLog);
         else if (ended == End.NotStarted) state.Say("The game did not start. Its message said why.", "Open the &log", OpenLog);
         else if (wasStopped) state.Say("Stopped. What has arrived is kept for the next try.");
         else if (current is null) state.Say(isAsking || Port.Newest is not null ? "The port is not on this PC yet." : "");
-        else state.Say(isReady ? "Ready to play." : $"To play, choose a complete {Game.First.Name}.");
+        else if (isReady) state.Say("Ready to play.");
+        else if (needsNewer) state.Say("To play this disc, get the new version.");
+        else if (image?.State is DiscState.Reading or DiscState.Recognised) state.Say("You can play when the check is done.");
+        else state.Say($"To play, choose a complete {Game.NamesFor(current)}.");
         loading.Visible = amount.Visible = job is not null;
 
         if (job is not null) version.Say(Port.Newest is null ? "" : About(Port.Newest.Manifest, Port.Newest.IsTest));
-        else if (current is not null && ended == End.Stopped && Port.Versions.Before is Manifest old)
+        else if (current is not null && ended == End.Stopped && Port.Versions.Before is Manifest old && RunsWith(old))
             version.Say($"This was the first time with version {current.Version}.", $"&Back to {old.Version}", () => { Port.GoBack(); ended = End.Normal; RefreshPort(); });
+        else if (needsNewer) version.Say($"Version {current!.Version} is on this PC. Your saves and settings stay as they are.");
         else if (Port.Newer is Offer newer) version.Say($"There is a newer version: {newer.Manifest.Version}{(newer.IsTest ? ", a test version" : "")}.", $"&Get it{SizeOf(newer)}", Get);
         else if (Port.Newest?.TooNew is PortVersion number && (current is null || number.CompareTo(current.Number) > 0))
-            version.Say($"There is a newer version: {number}. It needs a newer launcher.", "&Get the launcher", () => TextLink.Open(NewerFormat.Launcher));
+            version.Say($"There is a newer version: {number}. It needs a newer launcher.", "Get the lau&ncher", () => TextLink.Open(NewerFormat.Launcher));
+        else if (current is not null && Port.Newest is null && !isAsking && image?.State == DiscState.Complete && !isReady)
+            version.Say(About(current, Port.Versions.IsTest), "Loo&k for a newer one", () => { trouble = null; _ = Ask(byHand: true); });
         else if (current is not null) version.Say(About(current, Port.Versions.IsTest));
         else version.Say(Port.Newest is Offer offer ? About(offer.Manifest, offer.IsTest) : "");
     }
@@ -271,18 +317,35 @@ sealed class GameCard : Card
         stop.Dispose();
         (job, stop) = (null, null);
         RefreshPort();
+        LookForSecondDisc();
         if (hadFocus) (main.Enabled ? main : choose).Focus();
     }
 
-    void Play()
+    async void Play()
     {
-        (trouble, ended, wasStopped) = (null, End.Normal, false);
-        try { Watch(Port.Start(image!)); }
-        catch (Trouble e)
+        bool onlyAmerican = lost is not null;  // that is what the button has said
+        (trouble, ended, wasStopped, isStarting) = (null, End.Normal, false, true);
+        RefreshPort();
+        var disc = image!;
+        // A drive can have gone since the last look. Then nothing starts, and the button says something else.
+        var look = onlyAmerican ? Task.FromResult(lost) : Port.LostWithAsync(disc);
+        if (await Task.WhenAny(look, Task.Delay(500)) != look)
         {
-            trouble = e;
+            isWaiting = true;
             RefreshPort();
         }
+        (lost, isStarting, isWaiting) = (await look, false, false);
+        if (image == disc && !isRunning && (onlyAmerican || lost is null))
+        {
+            try
+            {
+                Watch(Port.Start(disc, onlyAmerican));
+                return;
+            }
+            catch (Trouble e) { trouble = e; }
+        }
+        RefreshPort();
+        if (main.Enabled) main.Focus();
     }
 
     // The game is a program of its own: it goes on when the launcher is closed.
@@ -312,7 +375,7 @@ sealed class GameCard : Card
     Color MarkColor => image?.State switch
     {
         null or DiscState.Reading or DiscState.Recognised => SystemColors.ControlDark,
-        DiscState.Complete => image.Disc!.RunsWith(Port.Versions.Current) == Runs.Now ? Color.MediumSeaGreen : Color.CornflowerBlue,
+        DiscState.Complete => RunsWith(Port.Versions.Current ?? Port.Newest?.Manifest) ? Color.MediumSeaGreen : Color.CornflowerBlue,
         _ => Color.DarkOrange,
     };
 

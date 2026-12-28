@@ -22,7 +22,11 @@ sealed record Places(string Home, string Documents)
 sealed class Settings
 {
     // Size and time stamp of the disc image tell whether the sum still belongs to the file.
-    sealed record Choice(string? Path = null, long Size = 0, DateTime Changed = default, string? Md5 = null, string? Folder = null, bool Ask = true);
+    sealed record Choice(string? Path = null, long Size = 0, DateTime Changed = default, string? Md5 = null, string? Folder = null, bool Ask = true, Checked[]? Earlier = null);
+
+    // An image that was chosen before and was complete. Whoever changes between versions of a game does not wait for the full check each time.
+    sealed record Checked(string? Path, long Size, DateTime Changed, string? Md5);
+    const int KeptSums = 5;
 
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
@@ -46,13 +50,16 @@ sealed class Settings
 
     /// <summary>The sum of an earlier full check, if the copy was complete and the file has not changed since.</summary>
     public string? Md5Of(DiscImage image) =>
-        choices.Values.FirstOrDefault(c => c is not null
-            && (c.Path, c.Size, c.Changed) == (image.FilePath, image.Size, image.Changed))?.Md5;
+        choices.Values.OfType<Choice>().SelectMany(c => (c.Earlier ?? []).OfType<Checked>().Prepend(Of(c)))
+            .FirstOrDefault(c => (c.Path, c.Size, c.Changed) == (image.FilePath, image.Size, image.Changed))?.Md5;
+
+    static Checked Of(Choice c) => new(c.Path, c.Size, c.Changed, c.Md5);
 
     // A bad copy is checked again next time: a better one put in its place has the same size and often the same time stamp.
     public void Remember(Game game, DiscImage image) => Change(game, Of(game) with
     {
         Path = image.FilePath, Size = image.Size, Changed = image.Changed, Md5 = image.State == DiscState.Complete ? image.Md5 : null,
+        Earlier = [.. (Of(game).Earlier ?? []).OfType<Checked>().Prepend(Of(Of(game))).Where(c => c.Md5 is not null && c.Path != image.FilePath).DistinctBy(c => c.Path).Take(KeptSums)],
     });
 
     /// <summary>The folder with the player's settings, saves and logs, if it is not the usual one.</summary>

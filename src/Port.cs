@@ -95,16 +95,38 @@ sealed class Port
         catch (Exception e) when (e is Trouble or IOException or UnauthorizedAccessException) { }  // another window is at it, or Windows does not let us: next time
     }
 
-    public ProcessStartInfo StartOf(DiscImage image) =>
-        new(Versions.Program, ["--settings", PlayerSettings.FilePath, "--disc", image.FilePath]) { WorkingDirectory = Path.GetDirectoryName(Versions.Program) };
+    public ProcessStartInfo StartOf(DiscImage image, PortSettings with) =>
+        new(Versions.Program, ["--settings", with.FilePath, "--disc", image.FilePath]) { WorkingDirectory = Path.GetDirectoryName(Versions.Program) };
+
+    /// <summary>The second image that a start with this disc needs and that cannot be used now, or nothing.</summary>
+    public Task<LostDisc?> LostWithAsync(DiscImage? image)
+    {
+        if (image?.Disc is Disc disc && disc.Boot == game.First.Boot && Versions.Current is not null)
+            try { return RegionalContent.LostAsync(game, PlayerSettings); }
+            catch (Trouble) { }  // the settings cannot be read now: the port will say so
+        return Task.FromResult<LostDisc?>(null);
+    }
+
+    // The settings for a single start without content of another disc. The file lies beside the player's own, because their paths count
+    // from its folder, so saves and logs stay the same.
+    string OnceFile => Path.Combine(PlayerFolder, $"{game.Port} (this time).ini");
+
+    PortSettings OnlyAmerican()
+    {
+        var once = PlayerSettings.CopyTo(OnceFile);
+        RegionalContent.UseAmerican(once);
+        return once;
+    }
 
     /// <summary>Starts the game. It is a program of its own and goes on when the launcher is closed.</summary>
-    public RunningGame Start(DiscImage image)
+    /// <param name="onlyAmerican">This time without what the settings take from another disc. The settings stay as they are.</param>
+    public RunningGame Start(DiscImage image, bool onlyAmerican = false)
     {
         if (Versions.Missing is string file) throw IsMissing(file);
         try { Directory.CreateDirectory(PlayerFolder); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, PlayerFolder); }
-        try { return new(Process.Start(StartOf(image))!, Versions.Current!.Version); }
+        var with = onlyAmerican ? OnlyAmerican() : PlayerSettings;
+        try { return new(Process.Start(StartOf(image, with))!, Versions.Current!.Version); }
         catch (Win32Exception e)
         {
             throw e.NativeErrorCode is 225 or 226 ? Trouble.TakenAway(Versions.Current!.Program, e)
@@ -131,7 +153,8 @@ sealed class Port
         {
             try
             {
-                var place = Path.GetRelativePath(Versions.Folder, process.MainModule!.FileName).Split(Path.DirectorySeparatorChar);
+                if (process.MainModule?.FileName is not string program) return null;  // it is just ending
+                var place = Path.GetRelativePath(Versions.Folder, program).Split(Path.DirectorySeparatorChar);
                 return place.Length > 1 && PortVersion.From(place[0]) is not null ? place[0] : null;
             }
             catch (Exception e) when (e is Win32Exception or InvalidOperationException) { return null; }  // of another user, or just gone
@@ -146,6 +169,8 @@ sealed class Port
         int code = process.ExitCode;
         var time = process.ExitTime - process.StartTime;
         if (code == 0) Locked(() => Versions.HasRun(running.Version));
+        try { File.Delete(OnceFile); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }  // the next such start writes it anew
         return code == 0 ? End.Normal : code == 1 && time < TimeSpan.FromMinutes(1) ? End.NotStarted : End.Stopped;
     }
 

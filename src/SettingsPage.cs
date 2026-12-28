@@ -15,6 +15,7 @@ sealed class SettingsPage : Page
     {
         (this.game, this.port) = (game, port);
         Keys = new KeysPage(port);
+        Regional = new RegionalPage(game, port);
 
         Heading(left, "Picture");
         Tick(left, "&Full screen", "picture", "full_screen");
@@ -25,12 +26,28 @@ sealed class SettingsPage : Page
         Heading(left, "Sound");
         Volume();
         Tick(left, "&No sound", "sound", "mute");
+        // They change the game a little, whichever disc it starts from. An older port has none of them.
+        var fixes = Heading(left, "Game fixes");
+        Tick(left, "Steady the camera on stage &entry", "game", "steady_intro", installed: true);
+        Tick(left, "Shorten pauses in the Space &Station", "game", "quick_station", installed: true);
+        Tick(left, "Shorten waits in h&ub and seaside (trial)", "game", "quick_transitions", installed: true);
+        Tick(left, "Keep Kei’s &jacket off his knees (trial)", "picture", "kei_jacket", installed: true);
+        // The correction knows Kei by the parts of his model, and the Japanese disc has another model of him.
+        var onlyTwo = new Label { Text = "The jacket stays as it is with the Japanese disc.", AutoSize = true, Margin = new Padding(19, 0, 0, 2) };
+        Whole(left, onlyTwo);
+        showAll.Add(() => onlyTwo.Visible = Installed("picture", "kei_jacket"));
+        showAll.Add(() => fixes.Visible = Installed("picture", "kei_jacket") || new[] { "steady_intro", "quick_station", "quick_transitions" }.Any(name => Installed("game", name)));
 
         Heading(right, "Controller and keyboard");
         Tick(right, "&Controller also works in the background", "controllers", "in_background");
         var change = TextButton("Change the &keys…");
         change.Click += (_, _) => Go(Keys);
         Whole(right, change);
+        var content = Heading(right, "Voices and texts");
+        var regional = TextButton("&Regional content…");
+        regional.Click += (_, _) => Go(Regional);
+        Whole(right, regional);
+        showAll.Add(() => content.Visible = regional.Visible = RegionalContent.IsIn(port.PlayerSettings));
         Heading(right, "Saves and logs");
         Folder("Saves", () => port.PlayerSettings.Cards, "&Open");
         Folder("Logs", () => port.PlayerSettings.Logs, "O&pen");
@@ -56,6 +73,7 @@ sealed class SettingsPage : Page
     }
 
     public KeysPage Keys { get; }
+    public RegionalPage Regional { get; }
 
     public override void Appear()
     {
@@ -90,8 +108,12 @@ sealed class SettingsPage : Page
         return side;
     }
 
-    static void Heading(TableLayoutPanel side, string text) =>
-        Whole(side, new Label { Text = text, AutoSize = true, Font = MainWindow.Heading(1), Margin = new Padding(0, side.Controls.Count == 0 ? 0 : 12, 0, 4) });
+    static Label Heading(TableLayoutPanel side, string text)
+    {
+        var title = new Label { Text = text, AutoSize = true, Font = MainWindow.Heading(1), Margin = new Padding(0, side.Controls.Count == 0 ? 0 : 12, 0, 4) };
+        Whole(side, title);
+        return title;
+    }
 
     static void Whole(TableLayoutPanel side, Control control)
     {
@@ -106,20 +128,19 @@ sealed class SettingsPage : Page
         foreach (var control in controls) control.Visible = has;
     });
 
-    static bool? YesOrNo(string? word) => word?.ToLowerInvariant() switch
-    {
-        "yes" or "on" or "true" or "1" => true,
-        "no" or "off" or "false" or "0" => false,
-        _ => null,
-    };
+    // Whether the version of the port on this PC knows it. The settings of the player can be from a newer one.
+    bool Installed(string section, string name) => port.PlayerSettings.Usual(section, name) is not null;
+
+    static bool? YesOrNo(string? value) => PortSettings.Word(value) switch { "yes" => true, "no" => false, _ => null };
 
     static int? Number(string? text, int least, int most) => int.TryParse(text, out int n) && n >= least && n <= most ? n : null;
 
-    void Tick(TableLayoutPanel side, string text, string section, string name)
+    void Tick(TableLayoutPanel side, string text, string section, string name, bool installed = false)
     {
         var box = new CheckBox { Text = text, AutoSize = true, Margin = new Padding(3, 2, 0, 2) };
         box.CheckedChanged += (_, _) => Set(section, name, box.Checked ? "yes" : "no");
-        OnlyIfThere(section, name, box);
+        if (installed) showAll.Add(() => box.Visible = Installed(section, name));
+        else OnlyIfThere(section, name, box);
         showAll.Add(() => box.Checked = YesOrNo(port.PlayerSettings.Get(section, name, v => YesOrNo(v) is not null)) == true);
         Whole(side, box);
     }

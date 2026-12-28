@@ -294,6 +294,36 @@ public sealed class PortFolderTests
     }
 
     [TestMethod]
+    public void TheFileForLinuxMayBeGone()
+    {
+        const string name = TinyPort.Name + "-wine.exe";
+        // Taken away while the file after it is unpacked, which is large enough for that.
+        using var stop = new CancellationTokenSource();
+        var victim = Path.Combine(Folder, "new", name);
+        var scanner = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+                try { if (File.Exists(victim)) { File.Delete(victim); return true; } } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return false;
+        });
+        var versions = Install(new TinyPort("0.1.0", more: new() { [name] = [1, 2, 3], ["data/large"] = new byte[8_000_000] }));
+        stop.Cancel();
+        Assert.IsTrue(scanner.Result, "the file was there and was taken away");
+        Assert.IsFalse(File.Exists(Path.Combine(Folder, "0.1.0", name)));
+        Assert.IsNull(versions.Missing);
+
+        // Nobody takes it away: then it is there, and may go later. The other files may not.
+        versions = Install(new TinyPort("0.1.1", more: new() { [name] = [1, 2, 3] }));
+        File.Delete(Path.Combine(Folder, "0.1.1", name));
+        Assert.IsNull(versions.Missing);
+        File.Delete(Path.Combine(Folder, "0.1.1", "image", "game.elf"));
+        Assert.AreEqual("image/game.elf", versions.Missing);
+
+        // A wrong one is still a damaged archive.
+        Fails(new TinyPort("0.2.0", others: new() { [name] = [3, 2, 1] }, more: new() { [name] = [1, 2, 3] }), name + " is damaged.");
+    }
+
+    [TestMethod]
     public void OnlyOneLauncherAtATime()
     {
         using var first = Fresh.Lock();

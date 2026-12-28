@@ -64,7 +64,7 @@ sealed class PortFolder
     public string? Find(string name) => Current is not null && Path.Combine(FolderOf(Current), name) is var path && File.Exists(path) ? path : null;
 
     /// <summary>The first file that should be there and is not. Virus scanners take files away, and people do.</summary>
-    public string? Missing => Current?.Files.FirstOrDefault(f => !File.Exists(Path.Combine(FolderOf(Current), f.Path)))?.Path;
+    public string? Missing => Current?.Files.FirstOrDefault(f => !Current.IsOnlyForLinux(f) && !File.Exists(Path.Combine(FolderOf(Current), f.Path)))?.Path;
 
     /// <summary>Where the archive of a version is loaded to. The rest of a broken try is only used for the same file.</summary>
     public string FileFor(PortArchive archive)
@@ -223,7 +223,12 @@ sealed class PortFolder
     {
         var entries = zip.Entries.Where(e => !e.FullName.EndsWith('/')).ToLookup(e => e.FullName.Replace('\\', '/'));
         if (entries.Any(e => e.Count() > 1) || entries.Count != manifest.Files.Length + 1) throw Damaged("The archive");
-        foreach (var file in manifest.Files) Unpack(entries[file.Path].SingleOrDefault() ?? throw Damaged(file.Path), file.Path, file.Size, cancel);
+        foreach (var file in manifest.Files)
+        {
+            var entry = entries[file.Path].SingleOrDefault() ?? throw Damaged(file.Path);
+            try { Unpack(entry, file.Path, file.Size, cancel); }
+            catch (IOException e) when (manifest.IsOnlyForLinux(file) && Trouble.Code(e) is 225 or 226) { }  // a virus scanner does not want it here
+        }
         var list = zip.GetEntry(Manifest.FileName)!;
         Unpack(list, Manifest.FileName, list.Length, cancel);
     }
@@ -264,7 +269,11 @@ sealed class PortFolder
                     sum = SHA256.HashData(from);
                 });
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.TakenAway(file.Path, e); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                if (manifest.IsOnlyForLinux(file)) continue;
+                throw Trouble.TakenAway(file.Path, e);
+            }
             if (!sum.AsSpan().SequenceEqual(Convert.FromHexString(file.Sha256))) throw Damaged(file.Path);
         }
     }

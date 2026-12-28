@@ -21,14 +21,28 @@ date and starts it.
 
 1. **[Download](https://github.com/Open-Ape/open-ape/releases)** the file `open-ape-…-windows-x64.zip`, unpack it into any
    folder and start `Open-Ape.exe`.
-2. **Choose the image of your disc**, an `.iso` file. A PC with a DVD drive can make one from the disc.
+2. **Choose the image of your disc**, an `.iso` file. It can be the American, the European or the Japanese version. A PC with a DVD
+   drive can make one from the disc.
 3. Press **Get Ape Escape 3**, and when it is there, **Play**.
 
 <p align="center"><img src="docs/images/launcher.png" alt="The launcher has recognised the American version of Ape Escape 3 and is ready to play" width="722"></p>
 
 From then on it is only *Play*. When there is a newer version of the port, the launcher says so, and you decide.
 
-- **The disc** has to be the American version for now. The European and the Japanese one come later.
+- **One disc is enough,** and it can be the American, the European or the Japanese one. The launcher says which one it is. Which of
+  them can be played is up to the version of the port: 0.1.2 and older ones only run the American disc, and the other two need 0.1.3
+  or newer. If the port on your PC is too old for your disc, the launcher says so and offers the newer one.
+- **The European version** has 50 pictures a second, as on the console, and English, French, German, Spanish and Italian. You choose
+  the language in the game's own menu. **The Japanese version** is all in Japanese. The three versions have separate saves, as on the
+  console.
+- **With the American disc** the game can take some things from an image of your own European or Japanese disc: voices, the names and
+  notes of the monkeys, four costumes, the monkey in the secret room, and one tape of the Home Theater. Nobody needs that to play.
+  *Settings*, *Regional content* has the choices, and one button there goes back to the American disc alone. If the other image is
+  gone one day, the launcher says so before the start and offers to play without it. (Port 0.1.3 or newer.)
+- **Game fixes** in the settings are four switches for things that the original does not do so well. They are off until you want them:
+  a steady camera when a stage begins, shorter pauses in the Space Station, shorter waits in the hub and at the seaside, and a jacket
+  that stays off Kei's knees. The jacket is only for the American and the European disc, because Kei has another model on the
+  Japanese one. (Port 0.1.3 or newer.)
 - **You need your own copy of the game.** No game file is part of this project, and none may be added to it.
 - **The PC** needs Windows 11, or Windows 10 from version 1909 on (64 bit), and a graphics card with Direct3D 11. Nothing has to be
   installed.
@@ -37,12 +51,17 @@ From then on it is only *Play*. When there is a newer version of the port, the l
 
 ## This is a test version
 
-A player has finished the game with it: as Yumi, from a new game through both ends, with every monkey of the stages, in a good
-six hours. Another one has finished the story as Kei, in a good four hours. The game never stopped for either of them.
+A player has finished the American version with it: as Yumi, from a new game through both ends, with every monkey of the stages, in
+a good six hours. Another one has finished the story as Kei, in a good four hours. The game never stopped for either of them.
 
 Both have a PC with a fast graphics card. Two more tried version 0.1.1 without one: on the graphics of a Core i5 of the 10th
-generation sound and picture stuttered in cutscenes and menus, and on Intel HD Graphics 620 it was far too slow. The newest
-version, 0.1.2, was made for PCs like these. Most of the mini games were only run by a script.
+generation sound and picture stuttered in cutscenes and menus, and on Intel HD Graphics 620 it was far too slow. Version
+0.1.2 was made for PCs like these. Most of the mini games were only run by a script.
+
+The European and the Japanese version have been played by a person for three quarters of an hour
+in all, but not from a new game to the end yet. A script
+has played each of them three times from a new game to both ends, as Yumi and as Kei, and nothing stopped.
+
 [The whole list](https://github.com/Open-Ape/ae3-port#state) says what was tried and what was not. The launcher shows the list
 that came with your version under *What has been tested*; the one on the page can be newer.
 
@@ -56,7 +75,7 @@ yet: Windows 10, and Windows on a processor from ARM.
 
 | Game | Port | State |
 |---|---|---|
-| Ape Escape 3 (PlayStation 2) | [ae3-port](https://github.com/Open-Ape/ae3-port) | Test version. The American version runs; the European and the Japanese one come later |
+| Ape Escape 3 (PlayStation 2) | [ae3-port](https://github.com/Open-Ape/ae3-port) | Test version. Runs with the American, the European or the Japanese disc (0.1.2 and older: only the American one) |
 
 Ports of other Ape Escape games may follow. Nothing has been started for them.
 
@@ -64,7 +83,7 @@ Ports of other Ape Escape games may follow. Nothing has been started for them.
 
 - **Your disc image** stays where it is, and nothing in it is changed. The launcher first reads the list of files and the game's
   program in it; that takes less than a second and tells which game and version it is. Then it reads the whole file to find out
-  whether the copy is complete, once. It needs a plain `.iso` file; compressed or split ones (`.chd`, `.cso`, `.zip`,
+  whether the copy is complete, once for each image. It needs a plain `.iso` file; compressed or split ones (`.chd`, `.cso`, `.zip`,
   `.bin`/`.cue` and so on) have to be unpacked or converted first.
 - **The port** comes from its [releases](https://github.com/Open-Ape/ae3-port/releases). Every file is compared with its check
   sum before it is used, and the version before stays until the new one has run once. Without a network, *Install from a file…*
@@ -101,7 +120,8 @@ for byte, so you can compare a release with a build of your own.
 
 For authors of a port, an entry in [`src/games.json`](src/games.json) is all it takes: the name of the game, the page and the
 GitHub repository of the port, and the known discs with boot name, size and check sums. `runs` says whether the port runs a disc
-`now`, `later` or `never` (demos and test versions).
+`now`, `later` or `never` (demos and test versions). That is only a first guess for `now` and `later`: the `discs` in the manifest of
+the version on this PC decide, or, if there is none yet, those of the newest version on GitHub.
 
 - **A release** has a tag such as `v0.1.0` and two files: `<port>-0.1.0-windows-x64.zip` and `<port>-0.1.0-windows-x64.json`.
   `<port>` is the name of the repository. The JSON file is the `manifest.json` of the archive and names the archive as well. The
@@ -110,15 +130,16 @@ GitHub repository of the port, and the known discs with boot name, size and chec
   ```json
   { "format": 1, "name": "ae3-port", "version": "0.1.0", "date": "2026-12-23",
     "source": "https://github.com/Open-Ape/ae3-port/tree/v0.1.0",
-    "program": "ae3-port.exe", "discs": ["<SHA-1 of the program on a disc that it runs>"],
+    "program": "ae3-port.exe", "discs": ["<SHA-1 of the program on a disc that it runs>", "<the same for the next disc>"],
     "archive": { "name": "ae3-port-0.1.0-windows-x64.zip", "size": 0, "sha256": "" },
     "files": [ { "path": "ae3-port.exe", "size": 0, "sha256": "" } ] }
   ```
 
-  `files` names every file in the archive except `manifest.json`. A `TESTED.txt` is shown as *What has been tested*, and
-  `<port>.ini` has the usual settings.
+  `files` names every file in the archive except `manifest.json`; the launcher does not care how they are arranged. A `TESTED.txt`
+  is shown as *What has been tested*, and `<port>.ini` has the usual settings.
 - **The start** is `<port>.exe --settings "<folder of the player>\<port>.ini" --disc "<image>"`. The program may put saves and
   logs into the folder of that file. The game goes on when the launcher is closed.
+  For a start without the content of a second disc that is gone, the settings are a copy beside it, `<port> (this time).ini`.
 - **The end:** 0 is a normal one, 1 means that the program could not start and has said why, and everything else is a stop. After
   a stop a button opens the newest folder in `logs`.
 

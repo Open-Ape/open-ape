@@ -63,6 +63,10 @@ sealed partial record Manifest(string Name, string Version, string Date, string 
 
     public long UnpackedSize => Files.Sum(f => f.Size);
 
+    /// <summary>The second program file of a port, which only Proton on Linux needs: its name ends with "-wine.exe". Windows never runs it, so the game
+    /// can be played without it if a virus scanner takes it away.</summary>
+    public bool IsOnlyForLinux(PortFile file) => string.Equals(file.Path, Program[..^".exe".Length] + "-wine.exe", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Reads and checks it. <see cref="NewerFormat"/> if this launcher is too old for it.</summary>
     public static Manifest Read(ReadOnlyMemory<byte> json, string port)
     {

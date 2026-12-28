@@ -7,7 +7,8 @@ HOW TO PLAY
   1. Unpack Open-Ape.exe into any folder and start it. Nothing has to be installed.
      Windows may say that it does not know this program, because it is not signed:
      "More info", then "Run anyway".
-  2. Choose the image (.iso) of your own disc of the game.
+  2. Choose the image (.iso) of your own disc of the game: the American, the European or the
+     Japanese version. One is enough.
   3. Press "Get Ape Escape 3", and when it is there, "Play".
 
 

@@ -59,6 +59,8 @@ sealed class Hand(Form window)
         box.SelectedIndex = box.Items.Cast<object>().ToList().FindIndex(i => i.ToString() == text);
     }
 
+    public string? Chosen(string name) => All<ComboBox>().Single(b => b.AccessibleName == name).SelectedItem?.ToString();
+
     public void Slide(string name, int value) => All<TrackBar>().Single(b => b.AccessibleName == name).Value = value;
 
     /// <summary>A key goes to the control with the focus, through everything that may want it before.</summary>

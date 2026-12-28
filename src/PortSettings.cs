@@ -41,6 +41,14 @@ sealed class PortSettings
 
     public string? Usual(string section, string name) => Find(Lines(ReadUsual()), section, name, null)?.Value;
 
+    /// <summary>A value that is a single word, as the port reads it: a note may stand behind it, and for yes and no there are several words.</summary>
+    public static string? Word(string? value) => value?.Split(';', '#')[0].Trim().ToLowerInvariant() switch
+    {
+        "on" or "true" or "1" => "yes",
+        "off" or "false" or "0" => "no",
+        var word => word,
+    };
+
     /// <summary>A folder in the file counts from the folder of the file.</summary>
     public string FolderIn(string section, string name, string usual) =>
         Path.GetFullPath(Get(section, name) is { Length: > 0 } value ? value : usual, Folder);
@@ -48,6 +56,18 @@ sealed class PortSettings
     public string Cards => FolderIn("game", "cards", "cards");
 
     public string Logs => FolderIn("log", "folder", "logs");
+
+    /// <summary>The same settings in another file, which is written anew. A player who has none yet has the usual ones.</summary>
+    public PortSettings CopyTo(string file)
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllBytes(file, Bytes.GetBytes(ReadOwn() ?? ReadUsual() ?? ""));
+            return new(file, template);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Path.GetDirectoryName(file)!); }
+    }
 
     public void Set(string section, string name, string value)
     {

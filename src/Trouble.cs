@@ -30,7 +30,7 @@ class Trouble(string what, string advice, Exception? cause = null) : Exception(w
     /// <summary>As Windows shows it: 12 MB.</summary>
     public static string Size(long bytes) => $"{Math.Max(1, (long)Math.Round(bytes / 1048576.0))} MB";
 
-    static int Code(Exception e) => e.HResult & 0xFFFF;
+    public static int Code(Exception e) => e.HResult & 0xFFFF;
 }
 
 /// <summary>A release says about itself that it has a form that this launcher does not know yet.</summary>

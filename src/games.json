@@ -14,7 +14,7 @@
       },
       {
         "name": "European version",
-        "runs": "later",
+        "runs": "now",
         "boot": "SCES_536.42",
         "size": 3947397120,
         "md5": "4f1d25ad84a810944a863829d11ea312",
@@ -22,7 +22,7 @@
       },
       {
         "name": "Japanese version",
-        "runs": "later",
+        "runs": "now",
         "boot": "SCPS_150.96",
         "size": 2221244416,
         "md5": "e33fa7616bd4de4454758d96f739cf27",

@@ -15,6 +15,8 @@ public sealed class LauncherTests
         Size = 5, Changed = new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc).AddTicks(67), Game = TinyDisc.Game, Disc = disc,
     };
 
+    static Manifest Port(string version, bool allDiscs = false) => Manifest.Read(new TinyPort(version, allDiscs: allDiscs).List, TinyPort.Name);
+
     [TestMethod]
     public void EveryEntryOfTheGameListIsComplete()
     {
@@ -41,15 +43,19 @@ public sealed class LauncherTests
     [TestMethod]
     public void EveryStateHasAPlainAnswer()
     {
+        Manifest? one = Port("0.1.0"), all = Port("0.2.0", allDiscs: true);
         foreach (var game in Game.All)
             foreach (var disc in game.Discs)
                 foreach (var state in Enum.GetValues<DiscState>())
                 {
-                    var (answer, advice) = GameCard.Describe(game, Image(state, disc), null);
-                    foreach (var text in new[] { answer, advice })
+                    foreach (var (here, newest) in new[] { (null, null), (null, all), (one, null), (one, all), (one, one), (all, all) })
                     {
-                        Assert.EndsWith(".", text);
-                        Assert.DoesNotContain("!", text);
+                        var (answer, advice) = GameCard.Describe(game, Image(state, disc), here, newest);
+                        foreach (var text in new[] { answer, advice })
+                        {
+                            Assert.EndsWith(".", text);
+                            Assert.DoesNotContain("!", text);
+                        }
                     }
                 }
     }
@@ -60,12 +66,44 @@ public sealed class LauncherTests
         var discs = TinyDisc.Game.Discs;
         Assert.AreEqual(("This is the American version, and the copy is complete.", "The port runs this version."),
             GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[0]), null));
-        Assert.AreEqual(("This is the European version, and the copy is complete.", "The port is made for the American version first. This one comes later."),
-            GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[1]), null));
+        Assert.AreEqual("The port runs the American version so far, but not this one.",
+            GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, discs[1] with { Runs = Runs.Later }), Port("0.1.0"), Port("0.1.0")).Advice);
         Assert.AreEqual("This is the American version, but it is damaged or changed.",
             GameCard.Describe(TinyDisc.Game, Image(DiscState.Damaged, discs[0]), null).Answer);
         Assert.AreEqual("It is not certain yet which version this is.",
-            GameCard.Describe(TinyDisc.Game, Image(DiscState.Recognised, discs[2]), null).Answer);
+            GameCard.Describe(TinyDisc.Game, Image(DiscState.Recognised, discs[3]), null).Answer);
+    }
+
+    [TestMethod]
+    public void VersionOfThePortDecidesWhichDiscRuns()
+    {
+        Manifest one = Port("0.1.0"), next = Port("0.1.1"), all = Port("0.2.0", allDiscs: true);
+        string Advice(int disc, Manifest? here, Manifest? newest) => GameCard.Describe(TinyDisc.Game, Image(DiscState.Complete, TinyDisc.Game.Discs[disc]), here, newest).Advice;
+        const string runs = "The port runs this version.", not = "The port runs the American version so far, but not this one.";
+        foreach (int other in new[] { 1, 2 })
+        {
+            Assert.AreEqual(runs, Advice(other, null, null), "nothing is known yet: as the list of games says");
+            Assert.AreEqual(runs, Advice(other, null, all));
+            Assert.AreEqual(not, Advice(other, null, one));
+            Assert.AreEqual(runs, Advice(other, all, null));
+            Assert.AreEqual(runs, Advice(other, all, one), "the version here is newer than the one on GitHub");
+            Assert.AreEqual("Version 0.1.0 of the port cannot run it yet, but the new version 0.2.0 can.", Advice(other, one, all));
+            Assert.AreEqual("Version 0.1.0 of the port cannot run it. Perhaps a newer one can.", Advice(other, one, null));
+            Assert.AreEqual(not, Advice(other, one, next));
+        }
+        foreach (var here in new[] { null, one, all }) Assert.AreEqual(runs, Advice(0, here, all));
+        Assert.AreEqual(Runs.Never, TinyDisc.Game.Discs[3].RunsWith(all));
+        Assert.AreEqual("American version", TinyDisc.Game.NamesFor(one));
+        Assert.AreEqual("American, European or Japanese version", TinyDisc.Game.NamesFor(all));
+    }
+
+    [TestMethod]
+    public void LauncherKnowsTheThreeVersionsOfApeEscape3()
+    {
+        var game = Game.All[0];
+        CollectionAssert.AreEqual(new[] { "SCUS_975.01", "SCES_536.42", "SCPS_150.96" }, game.Discs.Where(d => d.Runs == Runs.Now).Select(d => d.Boot).ToArray());
+        Assert.AreEqual("European version", RegionalContent.In(game, RegionalContent.European)?.Name);
+        Assert.AreEqual("Japanese version", RegionalContent.In(game, RegionalContent.Japanese)?.Name);
     }
 
     [TestMethod]
@@ -88,6 +126,27 @@ public sealed class LauncherTests
         Assert.IsNull(settings.Md5Of(image with { Size = 6 }));
         Assert.IsNull(settings.Md5Of(image with { Changed = image.Changed.AddTicks(1) }));
         Assert.IsNull(settings.Md5Of(image with { FilePath = @"C:\Games\Another.iso" }));
+    }
+
+    [TestMethod]
+    public void ImagesOfSeveralVersionsAreCheckedOnlyOnce()
+    {
+        var images = Enumerable.Range(1, 8).Select(i => Image(DiscState.Complete) with { FilePath = $@"C:\Games\{i}.iso", Md5 = $"sum {i}" }).ToArray();
+        foreach (var image in images[..3]) new Settings(SettingsFile).Remember(TinyDisc.Game, image);
+        var settings = new Settings(SettingsFile);
+        foreach (var image in images[..3]) Assert.AreEqual(image.Md5, settings.Md5Of(image));
+        Assert.IsNull(settings.Md5Of(images[0] with { Changed = images[0].Changed.AddTicks(1) }));
+
+        settings.Remember(TinyDisc.Game, images[0] with { State = DiscState.Damaged });  // now a bad copy lies in its place
+        Assert.IsNull(settings.Md5Of(images[0]));
+        settings.Remember(TinyDisc.Game, images[1]);
+        Assert.IsNull(settings.Md5Of(images[0]));
+        Assert.AreEqual("sum 3", settings.Md5Of(images[2]));
+
+        foreach (var image in images[3..]) settings.Remember(TinyDisc.Game, image);
+        Assert.AreEqual(images[7].FilePath, settings.PathFor(TinyDisc.Game));
+        Assert.AreEqual("sum 2", settings.Md5Of(images[1]));
+        Assert.IsNull(settings.Md5Of(images[2]), "the oldest ones go");
     }
 
     [TestMethod]
@@ -127,12 +186,14 @@ public sealed class LauncherTests
     [DataRow("{ \"Example\": null }")]
     [DataRow("{ \"Example\": { \"Path\": null, \"Size\": 1, \"Changed\": \"2026-01-01\" } }")]
     [DataRow("{ \"Example\": { \"Path\": 5 } }")]
+    [DataRow("{ \"Example\": { \"Path\": \"a\", \"Earlier\": [null, { }] } }")]
     public void DamagedSettingsAreNoError(string content)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
         File.WriteAllText(SettingsFile, content);
         var settings = new Settings(SettingsFile);
-        Assert.IsNull(settings.PathFor(TinyDisc.Game));
+        if (!content.Contains("Earlier")) Assert.IsNull(settings.PathFor(TinyDisc.Game));
+        Assert.IsNull(settings.Md5Of(Image(DiscState.Complete)));
 
         settings.Remember(TinyDisc.Game, Image(DiscState.Complete));
         Assert.IsNotNull(new Settings(SettingsFile).PathFor(TinyDisc.Game));

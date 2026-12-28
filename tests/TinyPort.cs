@@ -46,16 +46,50 @@ sealed class TinyPort
 
         """;
 
+    // What a port adds that runs all three discs.
+    public const string MoreSettings = """
+
+        [game]
+        pal_disc =
+        jp_disc =
+        ratchet = us
+        jp_costumes = no
+        tape30 = us
+        monkey_text = us
+        dialogue = us
+        voices = us
+        quick_station = no
+        quick_transitions = no
+        steady_intro = no
+
+        [picture]
+        kei_jacket = no
+
+        """;
+
+    /// <summary>A port that has a game image for each of the three discs, in a folder with the name of the program on that disc.</summary>
+    public static TinyPort ForAllDiscs(string version) => new(version, allDiscs: true);
+
     /// <param name="change">What a test wants to be different in the list of files.</param>
     /// <param name="others">What a test wants to be different in the archive: other contents, or nothing in place of a file.</param>
-    public TinyPort(string version, Action<JsonObject>? change = null, Dictionary<string, byte[]?>? others = null, Dictionary<string, byte[]>? more = null)
+    public TinyPort(string version, Action<JsonObject>? change = null, Dictionary<string, byte[]?>? others = null, Dictionary<string, byte[]>? more = null, bool allDiscs = false)
     {
         Version = version;
+        var discs = TinyDisc.Game.Discs.Where(d => d.Runs == Runs.Now).Take(allDiscs ? 3 : 1).ToArray();
+        if (allDiscs)
+        {
+            foreach (var name in new[] { "game.elf", "game.json" })
+            {
+                foreach (var disc in discs) Files[$"image/{disc.Boot}/{name}"] = [.. Files[$"image/{name}"].Take(100_000)];
+                Files.Remove($"image/{name}");
+            }
+            Files[SettingsName] = [.. Files[SettingsName], .. Encoding.UTF8.GetBytes(MoreSettings.ReplaceLineEndings("\n"))];
+        }
         foreach (var (path, content) in more ?? []) Files[path] = content;
         var list = new JsonObject
         {
             ["format"] = 1, ["name"] = Name, ["version"] = version, ["date"] = "2026-12-23", ["source"] = $"https://example.org/tree/v{version}",
-            ["program"] = Program, ["discs"] = new JsonArray(TinyDisc.Game.First.ProgramSha1!),
+            ["program"] = Program, ["discs"] = new JsonArray([.. discs.Select(d => JsonValue.Create(d.ProgramSha1!))]),
             ["files"] = new JsonArray([.. Files.Select(f => new JsonObject { ["path"] = f.Key, ["size"] = f.Value.Length, ["sha256"] = Sum(f.Value) })]),
         };
         change?.Invoke(list);

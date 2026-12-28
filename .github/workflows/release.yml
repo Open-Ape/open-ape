@@ -33,4 +33,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = $env:GITHUB_REF_NAME
-          gh release create $tag --verify-tag --draft --prerelease --title "$($tag.Substring(1)): first test version" --notes-file "docs/releases/$tag.md" (Get-ChildItem publish -File).FullName
+          gh release create $tag --verify-tag --draft --prerelease --title "$($tag.Substring(1)): test version" --notes-file "docs/releases/$tag.md" (Get-ChildItem publish -File).FullName

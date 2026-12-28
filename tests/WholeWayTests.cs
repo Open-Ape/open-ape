@@ -208,6 +208,347 @@ public sealed class WholeWayTests
         });
     }
 
+    static byte[] ImageOf(string version) => version switch { "European version" => TinyDisc.European, "Japanese version" => TinyDisc.Japanese, _ => TinyDisc.American };
+
+    [TestMethod]
+    [DataRow("American version", "SCUS_000.01")]
+    [DataRow("European version", "SCES_000.02")]
+    [DataRow("Japanese version", "SCPS_000.04")]
+    public void AnyOfTheThreeDiscsIsEnough(string version, string boot)
+    {
+        File.WriteAllBytes(DiscPath, ImageOf(version));
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("The American, European or Japanese version will do. You can also drop it on this window.");
+            hand.Drop(DiscPath);
+            // The version on offer says it, before anything is on this PC.
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.", $"This is the {version}, and the copy is complete.", "The port runs this version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.", $"This is the {version}, and the copy is complete.");
+            Assert.IsTrue(File.Exists(Path.Combine(home, "ports", TinyPort.Name, "0.2.0", "image", boot, "game.elf")));
+            hand.Press("Play");
+            CollectionAssert.AreEqual(new[]
+            {
+                Path.Combine(home, "ports", TinyPort.Name, "0.2.0", TinyPort.Program), "--settings", Path.Combine(Player, TinyPort.SettingsName), "--disc", DiscPath,
+            }, await Started());
+            End(0);
+            await hand.Sees("Ready to play.");
+            hand.Card.Take(new DiscImage(DiscPath, DiscState.Reading));
+            await hand.Sees("The disc image is being read.", "You can play when the check is done.");
+            Assert.IsFalse(hand.Button("Play").Enabled);
+        });
+    }
+
+    [TestMethod]
+    [DataRow("European version")]
+    [DataRow("Japanese version")]
+    public void OldPortForOneDiscIsUpdatedForAnother(string version)
+    {
+        File.WriteAllBytes(DiscPath, ImageOf(version));
+        server.Publish(new TinyPort("0.1.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees($"This is the {version}, and the copy is complete.", "The port runs the American version so far, but not this one.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("To play, choose a complete American version.");
+            Assert.IsFalse(hand.Button("Play").Enabled);
+        }, DiscPath);
+
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.1.0 of the port cannot run it yet, but the new version 0.2.0 can.", "To play this disc, get the new version.",
+                "Version 0.1.0 is on this PC. Your saves and settings stay as they are.");
+            hand.Press("Get version 0.2.0 (1 MB)");
+            await hand.Sees("Ready to play.", "The port runs this version.");
+            hand.Press("Play");
+            StringAssert.Contains((await Started())[0], @"\0.2.0\");
+            // The way back is only there for a disc that the old port runs.
+            End(3);
+            await hand.Sees("The game has stopped by itself. Press Play again: it may offer to go on from there.");
+            hand.DoesNotSee("Back to 0.1.0");
+            string american = Path.Combine(home, "America.iso");
+            File.WriteAllBytes(american, TinyDisc.American);
+            hand.Drop(american);
+            await hand.Sees("This was the first time with version 0.2.0.", "Back to 0.1.0");
+            hand.Drop(DiscPath);
+            await hand.Sees($"This is the {version}, and the copy is complete.", "Version 0.2.0 of 23 December 2026, a test version.");
+            hand.DoesNotSee("Back to 0.1.0");
+        });
+    }
+
+    [TestMethod]
+    public void WhoIsNotAskingCanLookForAPortThatRunsTheDisc()
+    {
+        server.Publish(new TinyPort("0.1.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.1.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+        }, DiscPath);
+        new Settings(Path.Combine(home, "launcher.json")).SetAsks(TinyDisc.Game, false);
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        var other = Path.Combine(home, "Europe.iso");
+        File.WriteAllBytes(other, TinyDisc.European);
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.1.0 of the port cannot run it. Perhaps a newer one can.", "To play, choose a complete American version.");
+            hand.Press("Look for a newer one");
+            await hand.Sees("Version 0.1.0 of the port cannot run it yet, but the new version 0.2.0 can.", "Get version 0.2.0 (1 MB)");
+            // With the American disc the old one is good enough, and the new one is only an offer.
+            hand.Drop(DiscPath);
+            await hand.Sees("Ready to play.", "There is a newer version: 0.2.0, a test version.", "Get it (1 MB)");
+            Assert.IsTrue(hand.Button("Play").Enabled);
+        }, other);
+    }
+
+    [TestMethod]
+    public void GameFixesAreThoseOfTheInstalledPort()
+    {
+        server.Publish(new TinyPort("0.1.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.1.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            // As if a newer version had been there before: the port on this PC counts.
+            Directory.CreateDirectory(Player);
+            File.WriteAllText(Path.Combine(Player, TinyPort.SettingsName), TinyPort.MoreSettings);
+            hand.Follow("Settings");
+            hand.DoesNotSee("Game fixes");
+            hand.DoesNotSee("jacket");
+            hand.DoesNotSee("Regional content…");
+        }, DiscPath);
+    }
+
+    [TestMethod]
+    [DataRow("American version")]
+    [DataRow("European version")]
+    [DataRow("Japanese version")]
+    public void GameFixesAreThereWithEveryDisc(string version)
+    {
+        File.WriteAllBytes(DiscPath, ImageOf(version));
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            hand.Follow("Settings");
+            await hand.Sees("Game fixes", "The jacket stays as it is with the Japanese disc.");
+            var settings = new PortSettings(Path.Combine(Player, TinyPort.SettingsName), null);
+            foreach (var (text, section, name) in new[]
+            {
+                ("Steady the camera on stage entry", "game", "steady_intro"), ("Shorten pauses in the Space Station", "game", "quick_station"),
+                ("Shorten waits in hub and seaside (trial)", "game", "quick_transitions"), ("Keep Kei’s jacket off his knees (trial)", "picture", "kei_jacket"),
+            })
+            {
+                hand.Tick(text);
+                Assert.AreEqual("yes", settings.Get(section, name));
+            }
+            hand.Press("Back");
+            hand.Follow("Settings");
+            hand.Tick("Keep Kei’s jacket off his knees (trial)");
+            Assert.AreEqual("no", settings.Get("picture", "kei_jacket"));
+            Assert.AreEqual("yes", settings.Get("game", "steady_intro"));
+
+            // The port takes the value without a note that somebody has written behind it.
+            settings.Set("game", "steady_intro", "no ; it was better so");
+            settings.Set("game", "quick_station", "on # since yesterday");
+            hand.Press("Back");
+            hand.Follow("Settings");
+            bool IsTicked(string text) => hand.All<CheckBox>().Single(b => b.Text.Replace("&", "") == text).Checked;
+            Assert.AreEqual((false, true), (IsTicked("Steady the camera on stage entry"), IsTicked("Shorten pauses in the Space Station")));
+        }, DiscPath);
+    }
+
+    [TestMethod]
+    public void AmericanGameTakesContentFromOtherDiscs()
+    {
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            hand.Follow("Settings");
+            hand.Press("Regional content…");
+            await hand.Sees("The game reads this when it starts.");
+            var file = Path.Combine(Player, TinyPort.SettingsName);
+            hand.Choose("Monkey in the secret room", "Ape Ratchet (European disc)");
+            await hand.Sees("This comes from the European disc. Choose your image of it first.");
+            Assert.IsFalse(File.Exists(file));
+            Assert.AreEqual("SAL-3000 (American)", hand.Chosen("Monkey in the secret room"));
+
+            string iso = Path.Combine(home, "Europe #1.iso");
+            File.WriteAllBytes(iso, TinyDisc.European);
+            var page = hand.Card.SettingsPage.Regional;
+            page.TakeDisc(RegionalContent.European, iso);
+            await hand.Sees(iso, "The European disc can be used now. Choose below what the game takes from it.");
+            page.TakeDisc(RegionalContent.European, DiscPath);
+            await hand.Sees(iso, "This is not a complete image of the European version of Example. Nothing was changed.");
+            hand.Drop(DiscPath);
+            await hand.Sees(iso, "This is not a complete image of the European or the Japanese version of Example. Nothing was changed.");
+            var settings = new PortSettings(file, null);
+            Assert.AreEqual(iso, settings.Get("game", "pal_disc"));
+            hand.Choose("Monkey in the secret room", "Ape Ratchet (European disc)");
+            hand.Choose("Phone calls and conversations", "French (European disc)");
+            hand.Choose("Voices of the characters", "British English (European disc)");
+            hand.Choose("Names and notes of the monkeys", "German (European disc)");
+            await hand.Sees("Saved. The game reads this when it starts.");
+            hand.Tick("Japanese costumes for four monkeys: numbers 16, 37, 43 and 307 (Japanese disc)");
+            await hand.Sees("This comes from the Japanese disc. Choose your image of it first.");
+            string Now(string key) => settings.Get("game", key)!;
+            Assert.AreEqual("no uk fr uk de", $"{Now("jp_costumes")} {Now("ratchet")} {Now("dialogue")} {Now("voices")} {Now("monkey_text")}");
+
+            // The European disc has another film in the place of tape 30.
+            Assert.IsFalse(hand.All<ComboBox>().Single(b => b.AccessibleName == "Tape 30 in the Home Theater").Items.Cast<object>().Any(i => i.ToString()!.Contains("European")));
+
+            string japan = Path.Combine(home, "Japan.iso");
+            File.WriteAllBytes(japan, TinyDisc.Japanese);
+            hand.Drop(japan);  // belongs to this page while it is open, and not to the card
+            await hand.Sees(iso, japan, "The Japanese disc can be used now. Choose below what the game takes from it.");
+            hand.Choose("Tape 30 in the Home Theater", "Ratchet & Clank 4 (Japanese disc)");
+            hand.Tick("Japanese costumes for four monkeys: numbers 16, 37, 43 and 307 (Japanese disc)");
+            Assert.AreEqual("yes jp", $"{Now("jp_costumes")} {Now("tape30")}");
+
+            hand.Press("Back");
+            hand.Press("Regional content…");
+            Assert.AreEqual("French (European disc)", hand.Chosen("Phone calls and conversations"));
+            hand.Press("Use only the American disc");
+            await hand.Sees("Everything comes from the American disc again. Your other images stay in the list.");
+            Assert.AreEqual("no us us us us us", $"{Now("jp_costumes")} {Now("ratchet")} {Now("dialogue")} {Now("voices")} {Now("monkey_text")} {Now("tape30")}");
+            Assert.AreEqual((iso, japan), (Now("pal_disc"), Now("jp_disc")));
+            hand.Press("Back");
+            hand.Press("Back");
+            await hand.Sees("This is the American version, and the copy is complete.", "Ready to play.");
+        }, DiscPath);
+    }
+
+    [TestMethod]
+    [DataRow("European version", "The European version has its own languages and content, so nothing has to be set here. You choose the language in the game's own menu.")]
+    [DataRow("Japanese version", "The Japanese version has its own content, all of it in Japanese, so nothing has to be set here.")]
+    public void OtherVersionsHaveTheirOwnContent(string version, string sentence)
+    {
+        File.WriteAllBytes(DiscPath, ImageOf(version));
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        Directory.CreateDirectory(Player);
+        // Choices for the American disc, whose second image is gone. They do not matter here, and they stay.
+        string own = "[game]\npal_disc = X:\\gone.iso\nvoices = fr\n", file = Path.Combine(Player, TinyPort.SettingsName);
+        File.WriteAllText(file, own);
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            hand.Follow("Settings");
+            hand.Press("Regional content…");
+            await hand.Sees(sentence);
+            Assert.IsEmpty(hand.All<ComboBox>());
+            hand.DoesNotSee("The game reads this when it starts.");
+            hand.Press("Back");
+            hand.Press("Back");
+            await Task.Delay(200);
+            hand.Press("Play");
+            CollectionAssert.Contains(await Started(), file);
+            End(0);
+            await hand.Sees("Ready to play.");
+        }, DiscPath);
+        Assert.AreEqual(own, File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void SecondDiscThatIsGoneIsNamedBeforeTheStart()
+    {
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        string iso = Path.Combine(home, "Europe.iso"), file = Path.Combine(Player, TinyPort.SettingsName), once = Path.Combine(Player, "example-port (this time).ini");
+        File.WriteAllBytes(iso, TinyDisc.European);
+        Directory.CreateDirectory(Player);
+        string own = "; my own\n[game]\npal_disc = ..\\Europe.iso\nvoices = fr\n\n[sound]\nvolume = 11\n";  // from the folder of the settings
+        File.WriteAllText(file, own);
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            await Task.Delay(200);
+            hand.Press("Play");
+            CollectionAssert.Contains(await Started(), file);
+            End(0);
+            await hand.Sees("Ready to play.");
+
+            // It goes while the launcher is open: nothing is started that cannot run.
+            File.Move(iso, iso + ".away");
+            hand.Press("Play");
+            const string gone = "The image of your European disc cannot be found. You can play without it this time, or choose it again.";
+            await hand.Sees(gone, "Play with American content");
+            Assert.IsFalse(File.Exists(Path.Combine(Player, "started.txt")));
+
+            // The same after a stop: the game cannot go on from there without the image.
+            File.Move(iso + ".away", iso);
+            hand.Press("Choose again");
+            hand.Press("Back");
+            await hand.Sees("Ready to play.", "Play");
+            hand.Press("Play");
+            await Started();
+            File.Move(iso, iso + ".away");
+            End(3);
+            await hand.Sees("The game has stopped by itself. Press Play again: it may offer to go on from there.");
+            hand.Card.LookForGame();  // as when the player comes back to the window
+            await hand.Sees("The game has stopped by itself. The image of your European disc cannot be found. Choose it again to go on from there, or play without it from your last save.",
+                "Play with American content", "Choose again");
+            hand.Press("Play with American content");
+            CollectionAssert.Contains(await Started(), once);
+            End(0);
+            await hand.Sees(gone, "Play with American content");
+            hand.DoesNotSee("Ready to play.");
+            hand.Press("Play with American content");
+            CollectionAssert.Contains(await Started(), once);
+            Assert.AreEqual(own.Replace("voices = fr", "voices = us"), File.ReadAllText(once));
+            End(0);
+            await hand.Sees(gone);
+            Assert.AreEqual(own, File.ReadAllText(file));
+            for (int tries = 0; File.Exists(once) && tries < 100; tries++) await Task.Delay(20);
+            Assert.IsFalse(File.Exists(once));
+
+            // The button beside it leads to the page where it can be chosen again.
+            hand.Press("Choose again");
+            await hand.Sees("The image of your European disc cannot be found.");
+            hand.Card.SettingsPage.Regional.TakeDisc(RegionalContent.European, iso + ".away");
+            hand.Press("Back");
+            await hand.Sees("Ready to play.", "Play");
+            File.WriteAllBytes(iso + ".away", [1, 2, 3]);
+            hand.Card.LookForGame();  // as when the player comes back to the window
+            await hand.Sees("The image of your European disc is not complete any more. You can play without it this time, or choose it again.");
+        }, DiscPath);
+    }
+
+    [TestMethod]
+    public void NobodyWaitsForADriveThatDoesNotAnswer()
+    {
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
+        Directory.CreateDirectory(Player);
+        // An address that is only for examples. Most PCs try to reach it for about 20 seconds.
+        File.WriteAllText(Path.Combine(Player, TinyPort.SettingsName), "[game]\njp_disc = \\\\192.0.2.31\\discs\\Japan.iso\nvoices = jp\n");
+        InWindow(async hand =>
+        {
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Settings", "What has been tested");  // the port is there
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            hand.Follow("Settings");
+            hand.Press("Regional content…");
+            Assert.AreEqual("Japanese (Japanese disc)", hand.Chosen("Voices of the characters"));
+            hand.Choose("Voices of the characters", "American English");
+            hand.Choose("Voices of the characters", "Japanese (Japanese disc)");
+            hand.Press("Back");
+            hand.Press("Back");
+            Assert.IsTrue(time.Elapsed < TimeSpan.FromSeconds(5), $"{time.Elapsed}");
+        }, DiscPath);
+    }
+
     [TestMethod]
     public void SettingsPagesChangeTheFileOfThePlayer()
     {
@@ -358,20 +699,36 @@ public sealed class WholeWayTests
     [TestMethod]
     public void EverythingHasANameAndCanBeReached()
     {
-        server.Publish(new TinyPort("0.1.0"));
+        File.WriteAllBytes(Path.Combine(home, "Europe.iso"), TinyDisc.European);
+        server.Publish(TinyPort.ForAllDiscs("0.2.0"));
         InWindow(async hand =>
         {
-            await hand.Sees("Version 0.1.0 of 23 December 2026, a test version.");
+            await hand.Sees("Version 0.2.0 of 23 December 2026, a test version.");
             hand.Press("Get Example (1 MB)");
             await hand.Sees("Ready to play.");
             Check(hand);
             hand.Follow("Settings");
             Check(hand);
+            hand.Press("Regional content…");
+            Check(hand);
+            hand.Type(Keys.Escape);
             hand.Press("Change the keys…");
             Check(hand);
             hand.Type(Keys.Escape);
             hand.Type(Keys.Escape);
             hand.Follow("What has been tested");
+            Check(hand);
+            hand.Type(Keys.Escape);
+
+            // Everything that the card can have at the same time: a second disc that is needed.
+            new PortSettings(Path.Combine(Player, TinyPort.SettingsName), null).Set("game", "voices", "jp");
+            hand.Card.LookForGame();
+            await hand.Sees("Choose again");
+            Check(hand);
+            hand.Drop(Path.Combine(home, "Europe.iso"));
+            await hand.Sees("This is the European version, and the copy is complete.", "Ready to play.");
+            hand.Follow("Settings");
+            hand.Press("Regional content…");
             Check(hand);
         }, DiscPath);
 
@@ -390,9 +747,9 @@ public sealed class WholeWayTests
                 Assert.IsFalse(string.IsNullOrWhiteSpace(control.AccessibilityObject.Name), $"{control.GetType().Name} {control.Text} has no name");
             }
             // No access key twice on a page.
-            var keys = hand.All<Control>().Where(c => c is ButtonBase and not KeyButton or Label { UseMnemonic: true }).Select(c => c.Text)
+            var keys = hand.All<Control>().Where(c => c is ButtonBase and not KeyButton or Label { UseMnemonic: true } or TextLink).Select(c => c.Text)
                 .Where(t => t.Contains('&')).Select(t => char.ToLowerInvariant(t[t.IndexOf('&') + 1])).ToList();
-            CollectionAssert.AllItemsAreUnique(keys);
+            CollectionAssert.AllItemsAreUnique(keys, string.Join(" ", keys));
         }
     }
 }

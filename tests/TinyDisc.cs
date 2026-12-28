@@ -15,15 +15,20 @@ static class TinyDisc
     public static readonly byte[] ShopProgram = Enumerable.Range(0, 3000).Select(i => (byte)(i * 7)).ToArray();
     public static readonly byte[] BetaProgram = Enumerable.Range(0, 3000).Select(i => (byte)(i * 11)).ToArray();
 
+    public static readonly byte[] EuropeanProgram = Enumerable.Range(0, 3000).Select(i => (byte)(i * 13)).ToArray();
+    public static readonly byte[] JapaneseProgram = Enumerable.Range(0, 3000).Select(i => (byte)(i * 17)).ToArray();
+
     public static readonly byte[] American = Make("SCUS_000.01", ShopProgram);
-    public static readonly byte[] European = Make("SCES_000.02", ShopProgram);
+    public static readonly byte[] European = Make("SCES_000.02", EuropeanProgram);
+    public static readonly byte[] Japanese = Make("SCPS_000.04", JapaneseProgram);
     public static readonly byte[] Beta = Make("SCES_000.02", BetaProgram);
     public static readonly byte[] Demo = Make("PCPX_000.03", ShopProgram);
 
     public static readonly Game Game = new("Example", "https://example.org/", "Example/example-port",
     [
         Entry("American version", Runs.Now, "SCUS_000.01", American, ShopProgram),
-        Entry("European version", Runs.Later, "SCES_000.02", European, ShopProgram),
+        Entry("European version", Runs.Now, "SCES_000.02", European, EuropeanProgram),
+        Entry("Japanese version", Runs.Now, "SCPS_000.04", Japanese, JapaneseProgram),
         Entry("European beta", Runs.Never, "SCES_000.02", Beta, null),
         Entry("Japanese demo", Runs.Never, "PCPX_000.03", Demo, null),
     ]);

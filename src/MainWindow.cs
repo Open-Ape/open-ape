@@ -69,7 +69,7 @@ sealed class MainWindow : Form
         {
             card.FileChosen += path => Open(path, card, games);
             card.WantsPage += Show;
-            foreach (var page in new Page[] { card.SettingsPage, card.SettingsPage.Keys, card.TestedPage })
+            foreach (var page in new Page[] { card.SettingsPage, card.SettingsPage.Keys, card.SettingsPage.Regional, card.TestedPage })
             {
                 page.WantsBack += Back;
                 page.WantsPage += Show;
@@ -84,6 +84,11 @@ sealed class MainWindow : Form
         DragDrop += (_, e) =>
         {
             if (e.Data?.GetData(DataFormats.FileDrop) is not string[] { Length: > 0 } files) return;
+            if (open.TryPeek(out var last) && last.Page is RegionalPage { TakesDiscs: true } page)
+            {
+                page.TakeDisc(null, files[0]);
+                return;
+            }
             while (open.Count > 0) Back();
             Open(files[0], cards.FirstOrDefault(c => c.RectangleToScreen(c.ClientRectangle).Contains(e.X, e.Y)) ?? cards[0], games);
         };
@@ -149,6 +154,8 @@ sealed class MainWindow : Form
         page.Visible = false;
         if (before == start) MinimumSize = Size.Empty;
         ActiveControl = from;
+        // The card says other things after some settings.
+        if (before == start) foreach (var card in cards) card.LookForGame();
     }
 
     protected override bool ProcessDialogKey(Keys key)
