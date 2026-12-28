@@ -37,6 +37,8 @@ static class RegionalContent
         new("voices", "Voices of the characters", [("us", "American English"), .. FiveLanguages, ("jp", "Japanese" + FromJapan)]),
         new("dialogue", "Phone calls and conversations", [("us", "American English"), .. FiveLanguages, ("jp", "Japanese" + FromJapan)]),
         new("monkey_text", "Names and notes of the monkeys", [("us", "American English"), .. FiveLanguages]),
+        // The European films have 25 pictures a second, which the American game cannot show.
+        new("films", "Films and cutscenes of the story", [("us", "American English"), ("jp", "Japanese" + FromJapan)]),
         new("ratchet", "Monkey in the secret room", [("us", "SAL-3000 (American)"), ("uk", "Ape Ratchet" + FromEurope), ("jp", "Ape Ratchet" + FromJapan)]),
         // The European disc has another film in this place, so it is not offered.
         new("tape30", "Tape 30 in the Home Theater", [("us", "Ape Escape Academy (American)"), ("jp", "Ratchet & Clank 4" + FromJapan)]),

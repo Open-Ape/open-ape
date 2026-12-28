@@ -25,7 +25,7 @@ sealed class RegionalPage : Page
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         about.Text = "The American version is complete by itself. If you also have an image of your own European or Japanese disc, the game can take "
-            + "voices, texts and a few other things from it. Menus, subtitles and the films of the story stay American.";
+            + "voices, films, texts and a few other things from it. Menus and subtitles stay American.";
         about.Margin = new Padding(0, 0, 0, 3);
         Whole(about);
         DiscRow(RegionalContent.European, "Choose &European…");

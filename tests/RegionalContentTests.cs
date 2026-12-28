@@ -27,6 +27,8 @@ public sealed class RegionalContentTests
     [DataRow("monkey_text", "monkey_text = jp", "us", DisplayName = "there is no such text")]
     [DataRow("tape30", "tape30 = uk", "us", DisplayName = "the European film of tape 30")]
     [DataRow("tape30", "tape30 = jp", "jp")]
+    [DataRow("films", "films = uk", "us", DisplayName = "the European films")]
+    [DataRow("films", "films = jp", "jp")]
     [DataRow("jp_costumes", "jp_costumes = on", "yes")]
     [DataRow("jp_costumes", "jp_costumes = 0", "no")]
     [DataRow("jp_costumes", "jp_costumes = perhaps", "no")]
