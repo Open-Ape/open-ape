@@ -37,7 +37,7 @@ From then on it is only *Play*. When there is a newer version of the port, the l
   console.
 - **With the American disc** the game can take some things from an image of your own European or Japanese disc: voices, the names and
   notes of the monkeys, four costumes, the monkey in the secret room, one tape of the Home Theater, and from the Japanese one also
-  the films and cutscenes. Nobody needs that to play.
+  the films and cutscenes and the logo and song of the title. Nobody needs that to play.
   *Settings*, *Regional content* has the choices, and one button there goes back to the American disc alone. If the other image is
   gone one day, the launcher says so before the start and offers to play without it. (Port 0.1.3 or newer.)
 - **Game fixes** in the settings are four switches for things that the original does not do so well. They are off until you want them:
