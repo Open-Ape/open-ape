@@ -422,7 +422,7 @@ public sealed class WholeWayTests
             var settings = new PortSettings(file, null);
             Assert.AreEqual(iso, settings.Get("game", "pal_disc"));
             hand.Choose("Monkey in the secret room", "Ape Ratchet (European disc)");
-            hand.Choose("Phone calls and conversations", "French (European disc)");
+            hand.Choose("Dialogue and character songs", "French (European disc)");
             hand.Choose("Voices of the characters", "British English (European disc)");
             hand.Choose("Names and notes of the monkeys", "German (European disc)");
             await hand.Sees("Saved. Changes apply the next time you play.");
@@ -444,7 +444,7 @@ public sealed class WholeWayTests
 
             hand.Press("Back");
             hand.Press("Regional content…");
-            Assert.AreEqual("French (European disc)", hand.Chosen("Phone calls and conversations"));
+            Assert.AreEqual("French (European disc)", hand.Chosen("Dialogue and character songs"));
             hand.Press("Use only the American disc");
             await hand.Sees("Voices, texts and all other choices here come from the American disc again. Your other images stay in the list.");
             Assert.AreEqual("no us us us us us", $"{Now("jp_costumes")} {Now("ratchet")} {Now("dialogue")} {Now("voices")} {Now("monkey_text")} {Now("tape30")}");

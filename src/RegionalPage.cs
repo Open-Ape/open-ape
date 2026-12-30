@@ -23,8 +23,8 @@ sealed class RegionalPage : ScrollingPage
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         rows.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        about.Text = "The American disc has the full game. You can use voices, text and more from your own European or Japanese disc. "
-            + "Menus, subtitles and story scenes stay American.";
+        about.Text = "The American disc has the full game. You can use voices from your own European or Japanese disc, "
+            + "text from the European disc and films from the Japanese disc. Menus and subtitles stay American.";
         about.Margin = new Padding(0, 0, 0, 3);
         Whole(about);
         DiscRow(RegionalContent.European, "Choose &European…");
