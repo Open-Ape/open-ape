@@ -21,7 +21,21 @@ sealed partial class Port
     {
         (this.game, this.github, this.places, this.settings) = (game, github, places, settings);
         ModState = new Mods(game, this);
-        Versions = new PortFolder(places.PortOf(game), game.Port);
+        Versions = new PortFolder(places.PortOf(game), game.Port, InstallerProfiles);
+    }
+
+    // This window can still be using one profile after another window has chosen a different one.
+    // Reading launcher.json again protects both without switching the player under a running game.
+    PortSettings[] InstallerProfiles()
+    {
+        var latest = new Settings(places.Settings);
+        if (latest.ReadProblem is Trouble problem) throw problem;
+
+        var current = PlayerSettings;
+        string next = Path.Combine(latest.FolderFor(game) ?? places.PlayerOf(game), SettingsName);
+        if (next == current.FilePath) return [current];
+        string? template = Versions.Current is { } version ? Path.Combine(Versions.FolderOf(version), SettingsName) : null;
+        return [current, new PortSettings(next, template)];
     }
 
     public Mods ModState { get; }
@@ -130,7 +144,12 @@ sealed partial class Port
     /// <summary>Removes what an interrupted start has left.</summary>
     public void CleanUp()
     {
+        // The Settings page already explains a failed read. The default folder cannot vouch for the missing selection.
+        if (settings.ReadProblem is not null) return;
+        Versions.CheckPlayer();  // report a conflict before any of the startup cleanup
         Locked(Versions.CleanUp);
+        // Another window's new selection could even be inside this profile's previous work.
+        if (InstallerProfiles().Length > 1) return;
         foreach (var next in new Action[] { () => { if (SupportsMods) Mods.CleanUp(); }, CleanUpSaves })
             try { next(); }
             catch (Exception e) when (e is Trouble or IOException or UnauthorizedAccessException or ArgumentException) { }  // next time
@@ -281,8 +300,13 @@ sealed partial class Port
         if (RegionalContent.Choices.Append(RegionalContent.Costumes).Any(c => player.Usual("game", c.Key) is not null
             && RegionalContent.From(RegionalContent.Now(player, c)) == second))
             throw new Trouble("Other choices still use this disc.", "Change them in Regional content first.");
-        player.Set("game", second.Key, "");
+        // Never clear the choice while the next mod check could restore it from history.
         if (RegionalContent.In(game, second) is Disc disc) settings.ForgetEarlier(game, disc);
+        try { player.Set("game", second.Key, ""); }
+        catch (Trouble e)
+        {
+            throw new Trouble("The disc is out of the launcher history but still in the game settings.", $"{e.Message} {e.Advice}", e);
+        }
     }
 
     // The settings for a single start without content of another disc. The file lies beside the player's own, because their paths count

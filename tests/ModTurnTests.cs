@@ -28,6 +28,101 @@ public sealed partial class ModPageTests
         Assert.AreEqual(Player, new Settings(Places.Settings).FolderFor(TinyDisc.Game));
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AFailedUpdateChoiceKeepsThePreviousOne(bool previous)
+    {
+        var settings = new Settings(Places.Settings);
+        settings.SetAsks(TinyDisc.Game, previous);
+        using (File.Open(Places.Settings, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Throws<Trouble>(() => settings.SetAsks(TinyDisc.Game, !previous));
+        Assert.AreEqual(previous, settings.AsksFor(TinyDisc.Game));
+        Assert.AreEqual(previous, new Settings(Places.Settings).AsksFor(TinyDisc.Game));
+    }
+
+    [TestMethod]
+    public void TheUpdateCheckboxShowsTheFailureAndAllowsAnotherTry()
+    {
+        Install();
+        InWindow(async hand =>
+        {
+            await hand.Sees("Ready to play.");
+            hand.Follow("Settings");
+            const string label = "Ask GitHub at every start";
+            await hand.Sees(label);
+            var ask = hand.All<CheckBox>().Single(c => c.Text.Replace("&", "") == label);
+            Assert.IsTrue(ask.Checked);
+            using (File.Open(Places.Settings, FileMode.Open, FileAccess.Read, FileShare.Read))
+                hand.Tick(label);
+            Assert.IsTrue(ask.Checked);
+            Assert.IsTrue(hand.All<Label>().Any(l => l.Text.StartsWith("The update setting was not saved.")));
+            hand.Tick(label);
+            Assert.IsFalse(ask.Checked);
+            Assert.IsFalse(new Settings(Places.Settings).AsksFor(TinyDisc.Game));
+        });
+    }
+
+    [TestMethod]
+    public void AMissingFileAllowsChecksButALockedFileDoesNot()
+    {
+        var settings = new Settings(Places.Settings);
+        Assert.IsTrue(settings.AsksFor(TinyDisc.Game));
+        settings.SetAsks(TinyDisc.Game, false);
+        Settings next;
+        using (File.Open(Places.Settings, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            next = new Settings(Places.Settings);
+            Assert.IsFalse(next.AsksFor(TinyDisc.Game));
+            Assert.Throws<Trouble>(() => next.SetAsks(TinyDisc.Game, true));
+            Assert.IsFalse(next.AsksFor(TinyDisc.Game));
+        }
+        Assert.IsFalse(new Settings(Places.Settings).AsksFor(TinyDisc.Game));
+        next.SetAsks(TinyDisc.Game, true);
+        Assert.IsTrue(new Settings(Places.Settings).AsksFor(TinyDisc.Game));
+    }
+
+    [TestMethod]
+    public void DamageAfterStartupCannotBeReplacedByAnEditOrTheDiscCache()
+    {
+        var settings = new Settings(Places.Settings);
+        settings.SetAsks(TinyDisc.Game, false);
+        byte[] good = File.ReadAllBytes(Places.Settings);
+        byte[] broken = "{\"Example\":{\"Ask\":false,\"Path\":5}}"u8.ToArray();
+        File.WriteAllBytes(Places.Settings, broken);
+        Assert.Throws<Trouble>(() => settings.SetAsks(TinyDisc.Game, true));
+        var image = DiscImage.Read(Disc, [TinyDisc.Game]).Judge(TinyDisc.Game.First.Md5);
+        settings.Remember(TinyDisc.Game, image);
+        Assert.IsFalse(settings.AsksFor(TinyDisc.Game));
+        Assert.AreEqual(Disc, settings.PathFor(TinyDisc.Game));
+        CollectionAssert.AreEqual(broken, File.ReadAllBytes(Places.Settings));
+
+        File.WriteAllBytes(Places.Settings, good);
+        settings.Remember(TinyDisc.Game, image);
+        var again = new Settings(Places.Settings);
+        Assert.AreEqual(Disc, again.PathFor(TinyDisc.Game));
+        Assert.IsFalse(again.AsksFor(TinyDisc.Game));
+    }
+
+    [TestMethod]
+    public void DamagedSettingsStopBothAutomaticRequestsAndSurviveTheDiscCheck()
+    {
+        Install();
+        const string damaged = "{ \"Example\": { \"Ask\": false,";
+        File.WriteAllText(Places.Settings, damaged);
+        InWindow(async hand =>
+        {
+            await hand.Sees("Ready to play.");
+            await hand.Card.Port.Changing;
+            await hand.Card.Mods.Pending;
+            hand.Follow("Settings");
+            await hand.Sees("Ask GitHub at every start");
+            Assert.IsTrue(hand.All<Label>().Any(l => l.Text.StartsWith("Automatic update checks are off for now.")));
+            Assert.IsEmpty(server.Paths);
+        });
+        Assert.AreEqual(damaged, File.ReadAllText(Places.Settings));
+    }
+
     void SaveSomething()
     {
         Directory.CreateDirectory(Path.Combine(Player, "cards"));

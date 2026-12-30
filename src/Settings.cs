@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace OpenApe;
@@ -28,22 +29,39 @@ sealed class Settings
     sealed record Checked(string? Path, long Size, DateTime Changed, string? Md5);
     const int KeptSums = 5;
 
+    static readonly UTF8Encoding Utf8 = new(false, true);
     static readonly JsonSerializerOptions Json = new() { WriteIndented = true };
 
     readonly string file;
     readonly Dictionary<string, Choice?> choices;
+    public Trouble? ReadProblem { get; private set; }
 
     public Settings(string file)
     {
         this.file = file;
         try { choices = Read(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { choices = []; }
+        catch (Trouble e) { choices = []; ReadProblem = e; }
     }
 
     Dictionary<string, Choice?> Read()
     {
-        try { return JsonSerializer.Deserialize<Dictionary<string, Choice?>>(Files.Patiently(() => File.ReadAllText(file)), Json) ?? []; }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException or JsonException) { return []; }
+        try
+        {
+            string text = Files.Patiently(() => File.ReadAllText(file, Utf8));
+            var saved = JsonSerializer.Deserialize<Dictionary<string, Choice?>>(text, Json);
+            if (saved is null || saved.ContainsValue(null)) throw new JsonException();
+            return saved;
+        }
+        // Only a missing file means a fresh start. A failed read must also stop a later write under the lock.
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return []; }
+        catch (Exception e) when (e is JsonException or DecoderFallbackException)
+        {
+            throw new Trouble($"The launcher settings in {file} are damaged.", "Keep a copy and restore the file from a backup, then reopen Open-Ape.", e);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            throw new Trouble($"Open-Ape could not read {file}.", "Check access to the file, then reopen Open-Ape.", e);
+        }
     }
 
     public string? PathFor(Game game) => Of(game).Path;
@@ -62,7 +80,15 @@ sealed class Settings
     // Forget the earlier image too, so the next check does not immediately choose it again.
     public void ForgetEarlier(Game game, Disc disc)
     {
-        Change(game, choice => choice with { Earlier = [.. (choice.Earlier ?? []).OfType<Checked>().Where(c => c.Md5 != disc.Md5)] });
+        Change(game, Forget, required: true);
+
+        Choice Forget(Choice choice)
+        {
+            if (choice.Md5 == disc.Md5 && choice.Path is { Length: > 0 })
+                throw new Trouble("This disc is selected for play.", "Choose another disc on the first page, then try again.");
+            if (choice.Earlier is not { } earlier || !earlier.Any(c => c?.Md5 == disc.Md5)) return choice;
+            return choice with { Earlier = [.. earlier.OfType<Checked>().Where(c => c.Md5 != disc.Md5)] };
+        }
     }
 
     // A bad copy is checked again next time: a better one put in its place has the same size and often the same time stamp.
@@ -70,7 +96,7 @@ sealed class Settings
     {
         Path = image.FilePath, Size = image.Size, Changed = image.Changed, Md5 = image.State == DiscState.Complete ? image.Md5 : null,
         Earlier = [.. (choice.Earlier ?? []).OfType<Checked>().Prepend(Of(choice)).Where(c => c.Md5 is not null && c.Path != image.FilePath).DistinctBy(c => c.Path).Take(KeptSums)],
-    });
+    }, required: false);
 
     /// <summary>The folder with the player's settings, saves and logs, if it is not the usual one.</summary>
     public string? FolderFor(Game game) => Of(game).Folder;
@@ -80,26 +106,36 @@ sealed class Settings
     /// <summary>Whether to ask GitHub for a newer version at every start.</summary>
     public bool AsksFor(Game game) => Of(game).Ask;
 
-    public void SetAsks(Game game, bool ask) => Change(game, choice => choice with { Ask = ask });
-
-    Choice Of(Game game) => choices.GetValueOrDefault(game.Name) ?? new();
-
-    void Change(Game game, Func<Choice, Choice> edit, bool required = false)
+    public void SetAsks(Game game, bool ask)
     {
+        Change(game, choice => choice with { Ask = ask }, required: true);
+        ReadProblem = null;
+    }
+
+    Choice Of(Game game) => choices.GetValueOrDefault(game.Name) ?? new(Ask: ReadProblem is null);
+
+    void Change(Game game, Func<Choice, Choice> edit, bool required)
+    {
+        var here = edit(Of(game));
         string folder = Path.GetDirectoryName(file)!;
         try
         {
             Directory.CreateDirectory(folder);
             using var turn = Files.TakeTurn(file);
             var latest = Read();
-            latest[game.Name] = edit(latest.GetValueOrDefault(game.Name) ?? new());
-            Files.Replace(file, JsonSerializer.SerializeToUtf8Bytes(latest, Json));
+            var before = latest.GetValueOrDefault(game.Name) ?? new Choice(Ask: ReadProblem is null);
+            var after = edit(before);
+            if (!ReferenceEquals(before, after))  // no history to remove for a manually chosen second disc
+            {
+                latest[game.Name] = after;
+                Files.Replace(file, JsonSerializer.SerializeToUtf8Bytes(latest, Json));
+            }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or Trouble)
         {
-            // A disc can be chosen again. A folder must be saved before it can become the active one.
+            // Only the automatic disc cache can continue in memory alone.
             if (required) throw Trouble.WithFiles(e, folder);
         }
-        choices[game.Name] = edit(Of(game));
+        choices[game.Name] = here;
     }
 }

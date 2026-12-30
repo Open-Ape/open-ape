@@ -39,6 +39,51 @@ public sealed partial class ModPageTests
         settings.Remember(TinyDisc.Game, DiscImage.Read(Disc, [TinyDisc.Game]).Judge(TinyDisc.Game.Discs[0].Md5));
     }
 
+    [TestMethod]
+    public void ForgetMustRemoveTheHistoryBeforeClearingTheChosenImage()
+    {
+        PlayedBefore(Japan);
+        Choose(Japan);
+        var port = new Port(TinyDisc.Game, Github, Places, new(Places.Settings));
+        var second = RegionalContent.Japanese;
+        Assert.AreEqual(Japan, port.KnownImageOf(second));
+        using (File.Open(Places.Settings, FileMode.Open, FileAccess.Read, FileShare.Read))
+            Assert.Throws<Trouble>(() => port.ForgetImage(second));
+        Assert.AreEqual(Japan, ChosenImage);
+        Assert.AreEqual(Japan, port.KnownImageOf(second));
+        Assert.AreEqual(Japan, new Settings(Places.Settings).PathOf(TinyDisc.Game, TinyDisc.Game.Discs[2]));
+
+        using (File.Open(Ini, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            var error = Assert.Throws<Trouble>(() => port.ForgetImage(second));
+            StringAssert.Contains(error.Message, "still in the game settings");
+        }
+        Assert.AreEqual(Japan, ChosenImage);
+        Assert.IsNull(port.KnownImageOf(second));
+        var again = new Settings(Places.Settings);
+        Assert.IsNull(again.PathOf(TinyDisc.Game, TinyDisc.Game.Discs[2]));
+        Assert.AreEqual(Disc, again.PathFor(TinyDisc.Game));
+
+        // The retry only needs to clear the game setting. There is no history left to rewrite.
+        using (File.Open(Places.Settings, FileMode.Open, FileAccess.Read, FileShare.Read))
+            port.ForgetImage(second);
+        Assert.AreEqual("", ChosenImage);
+        Assert.IsTrue(File.Exists(Japan));
+    }
+
+    [TestMethod]
+    public void ForgetCannotClearTheDiscAnotherWindowNowUsesForPlay()
+    {
+        PlayedBefore(Japan);
+        Choose(Japan);
+        var port = new Port(TinyDisc.Game, Github, Places, new(Places.Settings));
+        var image = DiscImage.Read(Japan, [TinyDisc.Game]).Judge(TinyDisc.Game.Discs[2].Md5);
+        new Settings(Places.Settings).Remember(TinyDisc.Game, image);
+        Assert.Throws<Trouble>(() => port.ForgetImage(RegionalContent.Japanese));
+        Assert.AreEqual(Japan, ChosenImage);
+        Assert.AreEqual(Japan, new Settings(Places.Settings).PathFor(TinyDisc.Game));
+    }
+
     static ModRow Row(Hand hand) => hand.Card.Mods.Data!.Rows[0];
 
     [TestMethod]

@@ -251,7 +251,7 @@ sealed class ModsPage : ScrollingPage
         });
     }
 
-    static string RestIn(ModFolder place) => place.Rest is string rest ? $" Windows did not delete all of its files. You can delete the folder {rest} yourself." : "";
+    static string RestIn(ModFolder place) => place.Rest is string rest ? $" Leave the files in {rest} in place. Close the game and restart Open-Ape. If they remain, back them up before checking which copy of the mod to keep." : "";
 
     async void Choose()
     {

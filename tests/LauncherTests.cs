@@ -183,15 +183,15 @@ public sealed class LauncherTests
     }
 
     [TestMethod]
-    [DataRow("")]
-    [DataRow("{ \"Example\": ")]
-    [DataRow("null")]
-    [DataRow("[]")]
-    [DataRow("{ \"Example\": null }")]
-    [DataRow("{ \"Example\": { \"Path\": null, \"Size\": 1, \"Changed\": \"2026-01-01\" } }")]
-    [DataRow("{ \"Example\": { \"Path\": 5 } }")]
-    [DataRow("{ \"Example\": { \"Path\": \"a\", \"Earlier\": [null, { }] } }")]
-    public void DamagedSettingsAreNoError(string content)
+    [DataRow("", true)]
+    [DataRow("{ \"Example\": ", true)]
+    [DataRow("null", true)]
+    [DataRow("[]", true)]
+    [DataRow("{ \"Example\": null }", true)]
+    [DataRow("{ \"Example\": { \"Path\": null, \"Size\": 1, \"Changed\": \"2026-01-01\" } }", false)]
+    [DataRow("{ \"Example\": { \"Path\": 5 } }", true)]
+    [DataRow("{ \"Example\": { \"Path\": \"a\", \"Earlier\": [null, { }] } }", false)]
+    public void DamagedSettingsAreNoError(string content, bool needsRepair)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile)!);
         File.WriteAllText(SettingsFile, content);
@@ -199,8 +199,20 @@ public sealed class LauncherTests
         if (!content.Contains("Earlier")) Assert.IsNull(settings.PathFor(TinyDisc.Game));
         Assert.IsNull(settings.Md5Of(Image(DiscState.Complete)));
 
+        if (needsRepair)
+        {
+            // A cache update must not replace preferences that the launcher could not read.
+            Assert.IsFalse(settings.AsksFor(TinyDisc.Game));
+            Assert.Throws<Trouble>(() => settings.SetAsks(TinyDisc.Game, true));
+            settings.Remember(TinyDisc.Game, Image(DiscState.Complete));
+            Assert.AreEqual(Image(DiscState.Complete).FilePath, settings.PathFor(TinyDisc.Game));
+            Assert.AreEqual(content, File.ReadAllText(SettingsFile));
+            Assert.IsNull(new Settings(SettingsFile).PathFor(TinyDisc.Game));
+            File.WriteAllText(SettingsFile, """{"Example":{"Ask":false}}""");  // the player restores a good copy
+        }
         settings.Remember(TinyDisc.Game, Image(DiscState.Complete));
         Assert.IsNotNull(new Settings(SettingsFile).PathFor(TinyDisc.Game));
+        Assert.AreEqual(!needsRepair, new Settings(SettingsFile).AsksFor(TinyDisc.Game));
     }
 
     [TestMethod]

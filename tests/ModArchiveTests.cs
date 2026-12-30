@@ -127,6 +127,33 @@ public sealed class ModArchiveTests
     }
 
     [TestMethod]
+    public void APortWithSeveralBundledModsIsNotUnpackedAsMods()
+    {
+        File.WriteAllBytes(Archive, new TinyPort("0.1.4", more: new()
+        {
+            ["mods/one/mod.json"] = Description,
+            ["mods/two/mod.json"] = Description,
+            ["docs/manifest.json"] = Small,  // listed before the port's own manifest
+        }).Archive);
+        Assert.AreEqual(Given.Zip, ModArchive.Look(Archive));
+        var error = Assert.Throws<Trouble>(() => ModArchive.Unpack(Archive, Installed, CancellationToken.None));
+        StringAssert.Contains(error.Advice, "Install from a file");
+        Assert.IsFalse(Path.Exists(Installed));
+    }
+
+    [TestMethod]
+    [DataRow("one/manifest.json")]
+    [DataRow("one/source/manifest.json")]
+    public void AManifestBesideOrBelowAModDoesNotMakeAPort(string name)
+    {
+        Zip(("one/mod.json", Description), ("two/mod.json", Description), (name, new TinyPort("0.1.4").List));
+        Assert.AreEqual(Given.Zip, ModArchive.Look(Archive));
+        var error = Assert.Throws<Trouble>(() => ModArchive.Unpack(Archive, Installed, CancellationToken.None));
+        Assert.AreEqual("Unpack it and add each mod on its own.", error.Advice);
+        Assert.IsFalse(Path.Exists(Installed));
+    }
+
+    [TestMethod]
     public void AFileThatOpensButCannotBeReadHasAnAnswerToo()
     {
         // Another program is still writing it, or it lies on the internet and only seems to be here.

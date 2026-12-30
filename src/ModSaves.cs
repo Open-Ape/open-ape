@@ -44,6 +44,120 @@ sealed class ModSaves(string cards)
         return DateTime.TryParseExact(name, Date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? new(folder, time, isMarked) : null;
     }
 
+    // A root can be a junction, and a slot can leave that root through another one.
+    // Check every spelling on the way, including a link inside work that leads back out.
+    internal static string Resolve(string path, Action<string>? check = null)
+    {
+        // A Windows link can report an extended name for the same drive or share.
+        static string Full(string value)
+        {
+            if (value.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) value = @"\\" + value[8..];
+            else if (value.StartsWith(@"\\?\", StringComparison.Ordinal) && value.Length > 6 && value[5] == ':') value = value[4..];
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(value));
+        }
+
+        string full = Full(path);
+        for (int links = 0; links <= 32; links++)
+        {
+            check?.Invoke(full);
+            string here = Path.GetPathRoot(full)!;
+            string[] names = full[here.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
+            bool followed = false;
+            for (int i = 0; i < names.Length; i++)
+            {
+                here = Path.Combine(here, names[i]);
+                FileAttributes attributes;
+                try { attributes = File.GetAttributes(here); }
+                catch (Exception e) when (e is DirectoryNotFoundException or FileNotFoundException) { return full; }
+                if (!attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                FileSystemInfo entry = attributes.HasFlag(FileAttributes.Directory) ? new DirectoryInfo(here) : new FileInfo(here);
+                // A synced file can have the attribute without being a link.
+                if (entry.ResolveLinkTarget(false) is not { } target) continue;
+                full = Full(Path.Combine(target.FullName, string.Join(Path.DirectorySeparatorChar, names[(i + 1)..])));
+                followed = true;
+                break;
+            }
+            if (!followed) return full;
+        }
+        throw Linked();
+    }
+
+    static IEnumerable<string> Slots(string root) => [root, Path.Combine(root, "card1"), Path.Combine(root, "card2")];
+
+    public IEnumerable<string> Locations() => Normal == "" ? [] : Slots(Normal).Concat(Slots(Apart)).Append(Before);
+
+    // A link inside a saved copy can still depend on installer work, even when its parent is elsewhere.
+    public IEnumerable<string> CopyLocations()
+    {
+        if (Normal == "") yield break;
+        foreach (string root in new[] { Whole, Unfinished, UnfinishedApart }.Concat(Copies().Select(copy => copy.Folder)))
+            if (Directory.Exists(root))
+                foreach (var path in Slots(root)) yield return path;
+    }
+
+    // A link under a slot can lead back into staging even when the slot itself is elsewhere.
+    // Visit the dependency before following it, including each intermediate link checked by Resolve.
+    public IEnumerable<string> InstallerLocations()
+    {
+        if (Normal == "") return [];
+        string[] roots = [Normal, Apart, Before, Whole, Unfinished, UnfinishedApart];
+        return Dependencies(roots.Concat(History()));
+    }
+
+    IEnumerable<string> History()
+    {
+        string folder = Resolve(Before);
+        if (!IsDirectory(folder)) yield break;
+        CheckVolume(folder);
+        foreach (string path in Directory.EnumerateDirectories(folder))
+            if (CopyIn(path) is not null) yield return path;
+    }
+
+    static bool IsDirectory(string path)
+    {
+        try { return File.GetAttributes(path).HasFlag(FileAttributes.Directory); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    static IEnumerable<string> Dependencies(IEnumerable<string> roots)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string root in roots)
+        {
+            yield return root;
+            foreach (string path in Inspect(Resolve(root), 0)) yield return path;
+        }
+
+        IEnumerable<string> Inspect(string folder, int depth)
+        {
+            if (!IsDirectory(folder) || depth > 0 && !seen.Add(folder)) yield break;
+            if (Path.GetPathRoot(folder) == folder) throw Mixed();
+            if (depth > 16) throw Linked();  // same limit as FolderCopy
+            foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+            {
+                bool linked = entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+                if (linked) yield return entry.FullName;
+                if (entry is not DirectoryInfo) continue;
+                // Restrict the walk to save data. History supplies the dated roots separately.
+                if (depth == 0 && entry.Name.ToLowerInvariant() is not ("card1" or "card2" or "mods")) continue;
+                foreach (string path in Inspect(linked ? Resolve(entry.FullName) : entry.FullName, depth + 1))
+                    yield return path;
+            }
+        }
+    }
+
+    void CheckIndependent()
+    {
+        // Compare across sets only. A player can use a single synchronized card for both normal slots.
+        string[] Targets(string root) => [.. Slots(root).Select(path => Resolve(path) + Path.DirectorySeparatorChar)];
+        var normal = Targets(Normal);
+        foreach (var apart in Targets(Apart))
+            if (normal.Any(path => path.StartsWith(apart, StringComparison.OrdinalIgnoreCase)
+                || apart.StartsWith(path, StringComparison.OrdinalIgnoreCase)))
+                throw new Trouble("Normal saves and saves with mods lead to the same place.",
+                    "Keep both sets of saves and choose separate folders for them. Check the links for card1 and card2 as well.");
+    }
+
     // A player can also pick a copy from another game's log folder.
     static readonly string[] SessionLogs = [.. Game.All.Select(game => game.Port + ".log")];
 
@@ -66,13 +180,9 @@ sealed class ModSaves(string cards)
             return false;
         }
 
-        if (InCopy(folder)) return true;
-        for (DirectoryInfo? here = new(folder); here is not null; here = here.Parent)
-        {
-            if (!Files.IsLink(here.FullName) || here.ResolveLinkTarget(true) is not DirectoryInfo target) continue;
-            if (InCopy(Path.GetFullPath(Path.GetRelativePath(here.FullName, folder), target.FullName))) return true;
-        }
-        return false;
+        bool unsafePath = false;
+        Resolve(folder, path => unsafePath |= InCopy(path));
+        return unsafePath;
     }
 
     // The port clears up copies whose whole name is a date. What this one holds exists nowhere else, so its name says more.
@@ -92,14 +202,22 @@ sealed class ModSaves(string cards)
     public bool HasOthers => HasFiles(Apart) || HasFiles(Before);
 
     /// <summary>Whether the next start is the first one that uses the saves with mods, and there are normal ones that it could begin with.</summary>
-    public bool NeedsChoice(string next) => Normal != "" && next == Path.GetFileName(Apart) && !Directory.Exists(Apart) && HasNormal;
+    public bool NeedsChoice(string next)
+    {
+        if (Normal == "" || !next.Equals(Path.GetFileName(Apart), StringComparison.OrdinalIgnoreCase)) return false;
+        // The port skips the first-copy question if the second folder is already there.
+        CheckIndependent();
+        if (Directory.Exists(Apart)) return false;
+        CheckRoot(Normal);
+        return HasNormal;
+    }
 
     public void Begin(bool withCopy)
     {
         if (Normal == "") return;
+        CheckRestore();
         if (Directory.Exists(Apart)) return;
         if (!withCopy) { Directory.CreateDirectory(Apart); return; }
-        CheckRestore();
         Files.Delete(UnfinishedApart);
         try
         {
@@ -115,6 +233,7 @@ sealed class ModSaves(string cards)
     {
         if (!Copies().Any(c => c.Folder == copy)) throw new Trouble("That copy is no longer here.", "Open Saves again.");
         if (Files.IsLink(Normal) || Files.IsLink(Before)) throw new Trouble("Your saves folder is a link to another place.", "Copy the saves there by hand.");
+        CheckRoot(copy, Kind.Snapshot);
         CleanUp();
         bool hadSaves = HasNormal;
         string now = NextCopy();
@@ -129,36 +248,91 @@ sealed class ModSaves(string cards)
         return hadSaves;
     }
 
-    // Never install a linked replacement or delete a work folder
-    // which still holds the target of a live save.
+    enum Kind { Live, Snapshot, Work }
+
+    // A replacement is renamed into place. A dated snapshot is copied, so its independent slot links are safe.
     public void CheckRestore()
     {
         if (Normal == "") return;
-        foreach (string root in new[] { Whole, Normal, Apart })
-        {
-            if (!Check(root, root == Whole)) continue;
-            foreach (string slot in new[] { "card1", "card2" })
+        CheckIndependent();
+        CheckRoot(Normal);
+        CheckRoot(Apart);
+        CheckRoot(Whole, Kind.Work);
+        CheckRoot(Unfinished, Kind.Work);
+        CheckRoot(UnfinishedApart, Kind.Work);
+
+        // Even an unselected dated copy may use files that cleanup would remove.
+        string[] work = [Whole, Unfinished, UnfinishedApart];
+        var targets = work.Select(path => Resolve(path) + Path.DirectorySeparatorChar).ToArray();
+        foreach (string dependency in Dependencies(History()))
+            Resolve(dependency, candidate =>
             {
-                string folder = Path.Combine(root, slot);
-                if (!Check(folder, root == Whole)) continue;
-                foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
-                    if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Linked();
-            }
-        }
-
-        static bool Check(string path, bool replacement)
-        {
-            FileAttributes attributes;
-            try { attributes = File.GetAttributes(path); }
-            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
-            if (attributes.HasFlag(FileAttributes.ReparsePoint) &&
-                (replacement || !Directory.Exists(path) || SubjectToCleanup(path))) throw Linked();
-            return attributes.HasFlag(FileAttributes.Directory);
-        }
-
-        static Trouble Linked() => new("The saves contain a link that could be lost when putting them back.",
-            "Keep both copies and move the saves to a separate folder before trying again.");
+                string path = candidate + Path.DirectorySeparatorChar;
+                if (targets.Any(root => path.StartsWith(root, StringComparison.OrdinalIgnoreCase)
+                                     || root.StartsWith(path, StringComparison.OrdinalIgnoreCase)))
+                    throw new Trouble("A saved copy uses a temporary save folder.",
+                        "Keep both copies. Move the linked saves to a separate folder and update the link before trying again.");
+            });
     }
+
+    // Only a profile transfer copies the entire history, including interrupted work.
+    public void CheckCopies()
+    {
+        if (Normal == "" || !Directory.Exists(Before)) return;
+        CheckVolume(Before);
+        foreach (var entry in new DirectoryInfo(Before).EnumerateFileSystemInfos())
+        {
+            if (entry is DirectoryInfo && (entry.Name.ToLowerInvariant() is "whole" or "unfinished")) continue;  // checked by CheckRestore
+            if (entry is DirectoryInfo && CopyIn(entry.FullName) is not null) CheckRoot(entry.FullName, Kind.Snapshot);
+            else CheckEntry(entry, Kind.Work);
+        }
+    }
+
+    static void CheckVolume(string path)
+    {
+        string target = Resolve(path);
+        if (Path.GetPathRoot(target) == target) throw Mixed();
+    }
+
+    static void CheckRoot(string path, Kind kind = Kind.Live)
+    {
+        CheckVolume(path);
+        FileAttributes attributes;
+        try { attributes = File.GetAttributes(path); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }
+        if (!attributes.HasFlag(FileAttributes.Directory)) throw Mixed();
+        if (attributes.HasFlag(FileAttributes.ReparsePoint) &&
+            (kind == Kind.Work || !Directory.Exists(path) || kind == Kind.Live && SubjectToCleanup(path))) throw Linked();
+        foreach (var entry in new DirectoryInfo(path).EnumerateFileSystemInfos())
+            CheckEntry(entry, kind);
+    }
+
+    static void CheckEntry(FileSystemInfo entry, Kind kind)
+    {
+        bool linked = entry.Attributes.HasFlag(FileAttributes.ReparsePoint);
+        if (entry is FileInfo file)
+        {
+            if (linked) throw Linked();
+            if (file.Length > 1 << 20) throw Mixed();
+            return;
+        }
+        string name = entry.Name.ToLowerInvariant();
+        if (name is not ("card1" or "card2" or "mods")) throw Mixed();
+        if (linked)
+        {
+            if (kind == Kind.Work || name == "mods" || !Directory.Exists(entry.FullName) ||
+                kind == Kind.Live && SubjectToCleanup(entry.FullName)) throw Linked();
+            CheckVolume(entry.FullName);
+        }
+        foreach (var item in ((DirectoryInfo)entry).EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+            if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Linked();
+    }
+
+    static Trouble Mixed() => new("There are other things beside the saves in this folder.",
+        "Put card1 and card2 into a folder of their own, then choose that one.");
+
+    static Trouble Linked() => new("The saves contain a link that could be lost when putting them back.",
+        "Keep both copies and move the saves to a separate folder before trying again.");
 
     /// <summary>Finishes or removes what an interrupted try has left. No game may run: the port makes its copies here, too.</summary>
     public void CleanUp()

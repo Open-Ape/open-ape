@@ -130,7 +130,13 @@ sealed class GameCard : Card
     public async void Begin()
     {
         LookForGame();
-        await Tidy(Port.CleanUp);
+        try { await Tidy(Port.CleanUp); }
+        catch (Trouble e)
+        {
+            trouble = e;
+            RefreshPort();
+            return;
+        }
         if (settings.AsksFor(Game)) await Ask(byHand: false);
     }
 

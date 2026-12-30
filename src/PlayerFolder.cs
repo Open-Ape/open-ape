@@ -32,27 +32,27 @@ sealed partial class Port
 
     (bool IsPlayers, string Said) Take(string folder, ModSaves saves, ProfilePermissions? approved, bool cardsOnly)
     {
-        void CheckLocation(string path)
+        void CheckLocations(IEnumerable<string> paths)
         {
-            if (ModSaves.SubjectToCleanup(path, game.Port + ".log"))
-                throw new Trouble("This copy of your saves can be deleted automatically.", "Copy it to a separate folder first, or use Put back under Mods → Saves… for a dated backup.");
+            Versions.CheckLocations(paths);
+            foreach (string path in paths)
+                if (ModSaves.SubjectToCleanup(path, game.Port + ".log"))
+                    throw new Trouble("This copy of your saves can be deleted automatically.", "Copy it to a separate folder first, or use Put back under Mods → Saves… for a dated backup.");
         }
-        void CheckCards(string cards)
+        void CheckCards(string cards, bool history = false)
         {
             if (cards == "") return;
             var next = new ModSaves(cards);
+            CheckLocations(next.Locations());
+            Versions.CheckLocations(next.CopyLocations());
             next.CheckRestore();
-            foreach (string root in new[] { next.Normal, next.Apart })
-            {
-                CheckLocation(root);
-                CheckLocation(Path.Combine(root, "card1"));
-                CheckLocation(Path.Combine(root, "card2"));
-            }
+            if (history) next.CheckCopies();
         }
         PortSettings Profile() => new(Path.Combine(folder, SettingsName), Versions.Find(SettingsName));
         void CheckProfile((string Id, string Sum)[]? moving = null)
         {
             var profile = Profile();
+            Versions.CheckLocations([profile.FilePath]);
             var (cards, permissions) = profile.ReadProfile();
             CheckCards(cards);
             if (moving is null && folder.Equals(PlayerFolder, StringComparison.OrdinalIgnoreCase)) return;
@@ -63,7 +63,7 @@ sealed partial class Port
             if (moving is not null && permissions.All(moving.Contains)) return;
             throw new ProfilePermissions(profile.FilePath, permissions, moving is null && cards != "" && HasCards(cards) ? cards : null);
         }
-        CheckLocation(folder);
+        CheckLocations([folder]);
         if (cardsOnly)
         {
             // The folder could have changed while the question was open. Never fall back to its settings.
@@ -98,8 +98,12 @@ sealed partial class Port
             var profile = Profile();
             string file = pending.Contains(SettingsName) && Path.Exists(staged) ? staged : profile.FilePath;
             if (Files.IsLink(file)) throw Ambiguous();
-            new ModSaves(profile.ReadProfile(file).Cards).CheckRestore();
-            if (pending.Contains("cards before mods")) new ModSaves(Path.Combine(fresh, "cards")).CheckRestore();
+            CheckCards(profile.ReadProfile(file).Cards);
+            if (pending.Any(name => name is "cards" or "cards with mods" or "cards before mods"))
+            {
+                CheckCards(Path.Combine(fresh, "cards"), history: true);
+                CheckCards(Path.Combine(folder, "cards"), history: true);
+            }
             Finish(pending, stamp);
             return (true, "The settings, saves and logs in this folder are used from now on.");
         }
@@ -115,18 +119,14 @@ sealed partial class Port
         (bool, string) UseCards(string cards)
         {
             CheckCards(cards);
-            // A start with separate saves copies this folder. Never copy a whole drive or a disc image with it.
-            if (Path.GetPathRoot(cards) == cards || new DirectoryInfo(cards).EnumerateFileSystemInfos().Any(entry =>
-                entry is FileInfo { Length: > 1 << 20 } || entry is DirectoryInfo && entry.Name.ToLowerInvariant() is not ("card1" or "card2" or "mods")))
-                throw new Trouble("There are other things beside the saves in this folder.", "Put card1 and card2 into a folder of their own, then choose that one.");
             string others = saves.HasOthers && !cards.Equals(saves.Normal, StringComparison.OrdinalIgnoreCase)
                 ? $" Your saves with mods and the copies stay where they were, in {Path.GetDirectoryName(saves.Normal)}." : "";
             PlayerSettings.Set("game", "cards", cards);
             return (false, "The saves in this folder are used from now on." + others);
         }
 
-        saves.CheckRestore();
-        new ModSaves(Path.Combine(folder, "cards")).CheckRestore();
+        CheckCards(saves.Normal, history: true);
+        CheckCards(Path.Combine(folder, "cards"));
         var player = PlayerSettings;
         using var installing = Directory.Exists(player.Mods) ? Files.TakeTurn(Path.Combine(player.Mods, ".install")) : null;
         using var editing = Directory.Exists(player.Mods) ? Files.TakeTurn(Path.Combine(player.Mods, ModList.FileName)) : null;

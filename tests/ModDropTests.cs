@@ -87,6 +87,25 @@ public sealed partial class ModPageTests
     }
 
     [TestMethod]
+    public void DroppingAPortWithTwoBundledModsExplainsHowToInstallIt()
+    {
+        Install();
+        string file = Given("port.zip", new TinyPort("0.4.0", more: new()
+        {
+            ["mods/one/mod.json"] = "{}"u8.ToArray(),
+            ["mods/two/mod.json"] = "{}"u8.ToArray(),
+        }).Archive);
+        InWindow(async hand =>
+        {
+            await hand.Sees("Ready to play.");
+            hand.Drop(file);
+            await hand.Sees("This is the port itself, not a mod. Use “Install from a file” on the first page for it.");
+            Assert.AreEqual("0.3.0", hand.Card.Port.Versions.Current?.Version);
+            Assert.IsFalse(File.Exists(ListFile));
+        });
+    }
+
+    [TestMethod]
     public void AModThatComesBeforeThePortWaitsForIt()
     {
         var port = Release("0.3.0", Empty);

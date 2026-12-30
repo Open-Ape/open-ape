@@ -61,6 +61,7 @@ the secret room and Tape 30 in the Home Theater.
 
 With launcher 0.1.2 and port 0.1.4 or newer, you can also use the Japanese disc for **Films and cutscenes**
 and **Title screen logo and song**. Menus and subtitles stay in American English.
+[rekkuson](https://github.com/rekkuson) added both choices and expanded the voice and dialogue options.
 
 Choose **Use only the American disc** to reset those choices. If you unplug a drive that holds one of the
 extra images, **Play with American content** skips it for one session and keeps your settings.

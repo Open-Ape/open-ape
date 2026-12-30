@@ -14,6 +14,14 @@ PLAY
   To update the port, choose "Get it" when Open-Ape offers a new version.
 
 
+REGIONAL CONTENT
+
+  With port 0.1.4, open Settings, then Regional content. If you have both the
+  American and Japanese discs, you can choose Japanese films or the Japanese
+  title screen separately. Menus and subtitles stay in American English.
+  Thanks to rekkuson for these choices and the expanded voice and dialogue options.
+
+
 FILES AND SAVES
 
   Default port folder           %LOCALAPPDATA%\Open-Ape

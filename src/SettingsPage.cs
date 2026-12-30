@@ -70,8 +70,28 @@ sealed class SettingsPage : ScrollingPage
         Whole(right, another);
         Heading(right, "New versions");
         var ask = new CheckBox { Text = "Ask &GitHub at every start", AutoSize = true, Margin = new Padding(3, 2, 0, 2) };
-        ask.CheckedChanged += (_, _) => { if (!isShowing) settings.SetAsks(game, ask.Checked); };
-        showAll.Add(() => ask.Checked = settings.AsksFor(game));
+        ask.CheckedChanged += (_, _) =>
+        {
+            if (isShowing) return;
+            try
+            {
+                settings.SetAsks(game, ask.Checked);
+                Message.Text = "Saved.";
+            }
+            catch (Trouble e)
+            {
+                isShowing = true;
+                try { ask.Checked = settings.AsksFor(game); }
+                finally { isShowing = false; }
+                Message.Text = $"The update setting was not saved. {e.Message} {e.Advice}";
+            }
+        };
+        showAll.Insert(0, () =>  // independent of being able to read the port's settings
+        {
+            ask.Checked = settings.AsksFor(game);
+            if (settings.ReadProblem is Trouble e && Message.Text == "")
+                Message.Text = $"Automatic update checks are off for now. {e.Message} {e.Advice}";
+        });
         Whole(right, ask);
 
         var both = Table(2);

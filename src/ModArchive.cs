@@ -11,6 +11,7 @@ enum Given { Other, Mod, Zip, ZipWithDisc }
 static class ModArchive
 {
     const long Limit = 4L << 30;
+    const string ModFile = "mod.json";
     const int MostFiles = 20000, MostEntries = 40000, LongestDirectory = 32 << 20;
 
     // What Windows starts by a double click. docs/mods/FORMATS.md of the port has the same two lists.
@@ -45,7 +46,8 @@ static class ModArchive
     {
         try
         {
-            return Read(path, items => FolderIn(items) is string top ? IsPort(items, top) ? Given.Zip : Given.Mod
+            return Read(path, items => TopMods(items) is { } top
+                ? top.Count() == 1 && !IsPort(items, top.Key) ? Given.Mod : Given.Zip
                 : items.Any(i => i.Ends(DiscImages)) ? Given.ZipWithDisc : Given.Zip);
         }
         catch (NoZip) { return Path.GetExtension(path).Equals(".zip", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(path) ? Given.Zip : Given.Other; }
@@ -133,25 +135,20 @@ static class ModArchive
     }
 
     // A mod begins where the topmost mod.json lies. People zip a folder with others around it, and with things beside it.
-    static string? FolderIn(Item[] items)
-    {
-        const string name = "mod.json";
-        var top = items.Where(i => i.Name.Equals(name, StringComparison.OrdinalIgnoreCase)).GroupBy(i => i.Depth).MinBy(g => g.Key)?.ToArray();
-        if (top is null) return null;
-        return top.Length == 1 ? top[0].Path[..^name.Length] : throw new Trouble("There is more than one mod in this zip.", "Unpack it and add each mod on its own.");
-    }
+    static IGrouping<int, Item>? TopMods(Item[] items) =>
+        items.Where(i => i.Name.Equals(ModFile, StringComparison.OrdinalIgnoreCase)).GroupBy(i => i.Depth).MinBy(g => g.Key);
 
     // Also the archive of the port has mods in it, but its own list lies above them.
-    static bool IsPort(Item[] items, string? folder)
+    static bool IsPort(Item[] items, int modDepth)
     {
-        if (items.FirstOrDefault(i => i.Name == Manifest.FileName && (folder is null || i.Depth < folder.Count(letter => letter == '/')))?.Entry is not ZipArchiveEntry list
+        if (items.Where(i => i.Name == Manifest.FileName && i.Depth < modDepth).MinBy(i => i.Depth)?.Entry is not ZipArchiveEntry list
             || list.Length > Manifest.Limit) return false;
         var json = Reading(() =>
         {
             using var from = list.Open();
-            using var bytes = new MemoryStream();
-            from.CopyTo(bytes);
-            return bytes.ToArray();
+            var bytes = new byte[list.Length];
+            if (from.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false) != bytes.Length || from.ReadByte() >= 0) throw Damaged();
+            return bytes;
         });
         try { return ModJson.Read(json).Text("program", "").EndsWith(".exe", StringComparison.OrdinalIgnoreCase); }
         catch (InvalidDataException) { return false; }
@@ -159,11 +156,13 @@ static class ModArchive
 
     public static (ModInfo Info, bool Code) Unpack(string archive, string folder, CancellationToken cancel) => Read(archive, items =>
     {
-        string? top = FolderIn(items);
-        if (IsPort(items, top)) throw new Trouble("This is the port itself, not a mod.", "Use “Install from a file” on the first page for it.");
-        if (top is null)
+        var mods = TopMods(items);
+        if (IsPort(items, mods?.Key ?? int.MaxValue)) throw new Trouble("This is the port itself, not a mod.", "Use “Install from a file” on the first page for it.");
+        if (mods is null)
             throw items.Any(i => i.Ends(DiscImages)) ? new Trouble("This zip has a disc image in it, not a mod.", "Unpack it, then choose the .iso file on the first page.") : NotMod();
+        if (mods.Count() > 1) throw new Trouble("There is more than one mod in this zip.", "Unpack it and add each mod on its own.");
 
+        string top = mods.First().Path[..^ModFile.Length];
         var files = FilesIn(items, top, cancel);
         Files.CheckSpace(folder, files.Sum(f => f.Item.Entry.Length));
         Directory.CreateDirectory(folder);

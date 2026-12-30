@@ -510,6 +510,60 @@ public sealed class ModFolderTests
         finally { if (slotUsesOld) Directory.Delete(slot); }
     }
 
+    [TestMethod]
+    public void OnlyPlayerWorkCanPutAModBackInThePlayerFolder()
+    {
+        string port = Path.Combine(home, "port", "mods", ".new");
+        string prior = Directory.CreateDirectory(Path.Combine(port, "a1b2c3d4", "old", "smallest")).FullName;
+        File.Copy(ModFormatTests.Example("mods/smallest/mod.json"), Path.Combine(prior, "mod.json"));
+        File.WriteAllText(Path.Combine(port, "keep.txt"), "mine");
+        Folder.Install(Zip(Archive));
+        Assert.IsFalse(Directory.Exists(Path.Combine(Mods, "smallest")));
+        Assert.IsTrue(File.Exists(Path.Combine(prior, "mod.json")));
+        Assert.AreEqual("mine", File.ReadAllText(Path.Combine(port, "keep.txt")));
+    }
+
+    [TestMethod]
+    public void AWholeReplacementStillCountsWhenTheOldVersionIsBusy()
+    {
+        Folder.Install(Zip(Archive));
+        string place = Path.Combine(Mods, "moon-jump");
+        string old = Directory.CreateDirectory(Path.Combine(New, "a1b2c3d4", "old")).FullName;
+        string held = Path.Combine(old, "moon-jump");
+        Directory.Move(place, held);
+        Directory.CreateDirectory(place);
+        string manifest = Path.Combine(held, "mod.json");
+        File.Copy(manifest, Path.Combine(place, "mod.json"));
+        using (File.OpenRead(manifest))
+        {
+            Folder.CleanUp();
+            Assert.IsTrue(File.Exists(Path.Combine(New, "a1b2c3d4", "done")));
+            Folder.Remove(Named("moon-jump"), false);
+        }
+        Folder.CleanUp();
+        Assert.IsFalse(Directory.Exists(place));
+        Assert.IsFalse(Directory.Exists(New));
+        Assert.IsFalse(ModList.Read(Path.Combine(Mods, ModList.FileName)).IsOn("moon-jump"));
+    }
+
+    [TestMethod]
+    [DataRow(".install")]
+    [DataRow("list.json")]
+    public void AModLockMustNeverFollowALink(string name)
+    {
+        string target = Directory.CreateDirectory(Path.Combine(home, "other")).FullName;
+        Directory.CreateDirectory(Mods);
+        string link = Path.Combine(Mods, name + ".saving");
+        Link(link, target);
+        try
+        {
+            Assert.Throws<Trouble>(() => Folder.Install(Zip(Archive)));
+            Assert.IsTrue(Files.IsLink(link));
+            Assert.IsTrue(Directory.Exists(target));
+        }
+        finally { Directory.Delete(link); }
+    }
+
     // As the port reports it.
     Mod Named(string id, string? folder = null) =>
         ModCheck.Read(File.ReadLines(ModFormatTests.Example("check/good-every-state.txt"))).Mods[6] with { Id = id, Folder = folder ?? Path.Combine(Mods, id) };

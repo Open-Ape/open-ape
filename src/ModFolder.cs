@@ -167,16 +167,37 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
         foreach (var all in work)
             if (!Files.IsLink(all) && Directory.Exists(all))
                 foreach (var change in Directory.GetDirectories(all))
-                    if (Files.IsLink(change) || BringBack(change)) ready.Add(change);
+                    if (all == work[0] ? Files.IsLink(change) || BringBack(change) : IsRemoval(change))
+                        ready.Add(change);
         CheckSaves(work);
         foreach (var change in ready)
+        {
             if (Files.IsLink(change) || Files.Delete(Path.Combine(change, "old")))
                 Files.Delete(change);  // the completion note goes last
+            else
+            {
+                // If the second rename succeeded just before shutdown, there may be no completion
+                // note yet. A locked old copy must not return after the new one is removed.
+                string done = Path.Combine(change, Done);
+                if (!File.Exists(done))
+                {
+                    using var note = new FileStream(done, FileMode.CreateNew, FileAccess.Write);
+                }
+            }
+        }
         foreach (var all in work)
         {
             if (Files.IsLink(all)) Directory.Delete(all);
-            else if (Directory.Exists(all) && !Directory.EnumerateDirectories(all).Any()) Files.Delete(all);
+            else if (Directory.Exists(all) && !Directory.EnumerateFileSystemEntries(all).Any()) Files.Delete(all);
         }
+    }
+
+    // Only Remove works beside the port. Never restore a player mod from there or discard other files.
+    static bool IsRemoval(string change)
+    {
+        string name = Path.GetFileName(change);
+        return name.Length == 8 && name.All(char.IsAsciiHexDigitLower) && !Files.IsLink(change)
+            && Directory.EnumerateFileSystemEntries(change).All(item => Path.GetFileName(item) == "removed" && Directory.Exists(item));
     }
 
     // If the launcher was closed between the two renames of an update, the previous mod still lies in here.

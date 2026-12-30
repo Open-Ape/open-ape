@@ -19,9 +19,11 @@ sealed class PortFolder
     };
 
     readonly string port;
+    readonly Func<PortSettings[]>? profiles;
 
-    public PortFolder(string folder, string port)
+    public PortFolder(string folder, string port, Func<PortSettings[]>? profiles = null)
     {
+        this.profiles = profiles;
         this.port = port;
         Folder = folder;
         Look();
@@ -65,6 +67,45 @@ sealed class PortFolder
     string OldFolder => Path.Combine(Folder, "old");
     string LoadFolder => Path.Combine(Folder, "download");
 
+    // These folders can be removed in full, even if they contain things the installer never wrote.
+    public void CheckLocations(IEnumerable<string> paths)
+    {
+        string installed = ModSaves.Resolve(Folder);
+        foreach (string path in paths)
+            ModSaves.Resolve(path, candidate =>
+            {
+                string name = Path.GetRelativePath(installed, candidate).Split(Path.DirectorySeparatorChar)[0];
+                if (name.Equals("new", StringComparison.OrdinalIgnoreCase) || name.Equals("download", StringComparison.OrdinalIgnoreCase)
+                    || name.StartsWith("gone-", StringComparison.OrdinalIgnoreCase) && Guid.TryParseExact(name.AsSpan(5), "N", out _))
+                    throw new Trouble($"The installer can remove {path}.",
+                        "Copy your player folder and saves outside the port installation, then choose the new folder before updating.");
+            });
+    }
+
+    // Re-read the profile before clearing work. An earlier launcher could already have accepted it.
+    public void CheckPlayer()
+    {
+        try
+        {
+            if (profiles is not null)
+                foreach (var profile in profiles())
+                {
+                    if (!Path.IsPathFullyQualified(profile.FilePath))
+                        throw new Trouble("The saved player folder has no full path.", "Choose the player folder again before updating.");
+                    CheckLocations([profile.FilePath]);
+                    CheckLocations(new ModSaves(profile.ReadProfile().Cards).InstallerLocations());
+                }
+            if (Files.IsLink(NewFolder) || Files.IsLink(LoadFolder))
+                throw new Trouble("An installer work folder links to another place.",
+                    $"Keep your files and move the link named new or download out of {Folder}, then try again.");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new Trouble("Open-Ape cannot check where your saves are.",
+                "Check that the player folder, saves and their links can be opened, then try again.", e);
+        }
+    }
+
     public string FolderOf(Manifest manifest) => Path.Combine(Folder, manifest.Version);
 
     public string Program => Path.Combine(FolderOf(Current!), Current!.Program);
@@ -78,6 +119,7 @@ sealed class PortFolder
     /// <summary>Where the archive of a version is loaded to. The rest of a broken try is only used for the same file.</summary>
     public string FileFor(PortArchive archive)
     {
+        CheckPlayer();
         Directory.CreateDirectory(LoadFolder);
         return Path.Combine(LoadFolder, archive.Sha256[..16].ToLowerInvariant() + ".part");
     }
@@ -88,7 +130,16 @@ sealed class PortFolder
         try
         {
             Directory.CreateDirectory(Folder);
-            var held = new FileStream(Path.Combine(Folder, "lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            string path = Path.Combine(Folder, "lock");
+            if (Files.IsLink(path))
+                throw new Trouble($"The installer lock at {path} is a link.", "Move the link aside. Keep the file it points to.");
+            // Use the same lock as older launchers. Never mark a pre-existing file for deletion.
+            FileStream held;
+            try { held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None, 1); }
+            catch (FileNotFoundException)
+            {
+                held = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1, FileOptions.DeleteOnClose);
+            }
             try
             {
                 Look();  // another launcher may have installed a version since we opened this window
@@ -96,7 +147,7 @@ sealed class PortFolder
             }
             catch { held.Dispose(); throw; }
         }
-        catch (IOException e) when (Files.IsInUse(e)) { throw new Trouble("Another window of Open-Ape is putting the port in place.", "Wait until it is done.", e); }
+        catch (IOException e) when (Files.IsInUse(e) || Trouble.Code(e) is 80 or 183) { throw new Trouble("Another window of Open-Ape is putting the port in place.", "Wait until it is done.", e); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Folder); }
     }
 
@@ -135,11 +186,13 @@ sealed class PortFolder
             progress.Step = Step.Unpacking;
             Directory.CreateDirectory(Folder);
             Files.CheckSpace(Folder, manifest.UnpackedSize);
+            CheckPlayer();
             if (!Files.Delete(NewFolder))
                 throw new Trouble("Windows could not clear an unfinished installation.", $"Close any files open in {NewFolder} and try again.");
             using (var zip = ZipFile.OpenRead(archive)) Unpack(zip, manifest, cancel);
             unpacked?.Invoke(NewFolder);
             Compare(manifest, cancel);
+            CheckPlayer();
             if (Current is not null && Current.Version != manifest.Version) BringMods(Current, manifest);
 
             string target = FolderOf(manifest), old = OldFolder;
@@ -156,8 +209,16 @@ sealed class PortFolder
         {
             throw Trouble.WithFiles(e, Folder);
         }
-        Files.Delete(LoadFolder);
-        try { CleanUp(); }
+        try
+        {
+            CheckPlayer();
+            Files.Delete(LoadFolder);
+            CleanUp();
+        }
+        catch (Trouble e)
+        {
+            throw new Trouble($"Version {manifest.Version} was installed. Cleanup stopped. {e.Message}", e.Advice, e);
+        }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }  // already installed, the old files can wait
     }
 
@@ -214,6 +275,7 @@ sealed class PortFolder
     /// <summary>Removes what nobody needs any more. What Windows does not let go of stays until the next time.</summary>
     public void CleanUp()
     {
+        CheckPlayer();
         Recover();
         // A locked list or manifest must never cost the player either version.
         var use = ReadUse();
