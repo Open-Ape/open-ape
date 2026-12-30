@@ -18,7 +18,7 @@ class Trouble(string what, string advice, Exception? cause = null) : Exception(w
         IOException when Code(e) is 225 or 226 => TakenAway("A file", e),
         IOException when Code(e) is 32 or 33 or 5 => new($"Another program is using a file in {folder}.", "Close it, then try again.", e),
         UnauthorizedAccessException => new($"Windows does not let the launcher write into {folder}.",
-            "If a virus scanner protects this folder, allow Open-Ape there.", e),
+            "Check that you have permission to save here and that the file is not read-only. If a virus scanner protects this folder, allow Open-Ape there.", e),
         _ => new($"Windows cannot write into {folder}: {e.Message.TrimEnd('.', ' ')}.", "Check the drive, then try again.", e),
     };
 

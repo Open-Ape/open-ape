@@ -108,25 +108,20 @@ public sealed partial class ModPageTests
         var input = new PadButtons();
         Assert.IsNull(input.Read([Xbox(4096)], 0));
         Assert.IsNull(input.Read([Xbox()], 10));
-        Assert.AreEqual("down", input.Read([Xbox(2)], 20)?.Action);
+        Assert.AreEqual("down", input.Read([Xbox(2)], 20)?.Button);
         Assert.IsNull(input.Repeat(419));
-        Assert.AreEqual("down", input.Repeat(420)?.Action);
+        Assert.AreEqual("down", input.Repeat(420)?.Button);
         Assert.IsNull(input.Repeat(519));
-        Assert.AreEqual("down", input.Repeat(520)?.Action);
-        Assert.AreEqual("cross", input.Read([Xbox(4096)], 530)?.Action);
+        Assert.AreEqual("down", input.Repeat(520)?.Button);
+        Assert.AreEqual("cross", input.Read([Xbox(4096)], 530)?.Button);
         Assert.IsNull(input.Repeat(1530));
         input.Reset();
         Assert.IsNull(input.Read([Xbox(4096)], 2000));
         Assert.IsNull(input.Read([Xbox()], 2100));
         var left = PadDevices.XboxPad(0, new PadDevices.State { X = short.MinValue });
-        Assert.AreEqual("left", input.Read([left], 2200)?.Action);
+        Assert.AreEqual("left", input.Read([left], 2200)?.Button);
         var right = PadDevices.XboxPad(0, new PadDevices.State { RY = short.MinValue });
-        Assert.AreEqual("scrollDown", input.Read([right], 2300)?.Action);
-        var nintendo = Xbox() with { Model = "switch2" };
-        Assert.AreEqual("circle", new PadPress("cross", nintendo).Action);
-        Assert.AreEqual("cross", new PadPress("circle", nintendo).Action);
-        Assert.AreEqual("A", PadPress.Printed("cross", nintendo.Model));
-        Assert.AreEqual("B", PadPress.Printed("circle", nintendo.Model));
+        Assert.AreEqual("scrollDown", input.Read([right], 2300)?.Button);
     }
 
     [TestMethod]

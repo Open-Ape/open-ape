@@ -46,7 +46,13 @@ static class KeyNames
     /// <summary>The buttons of a controller as they are printed on this model of it.</summary>
     public static string OfButtons(string names, string model) => string.Join(", ", In(names).Select(name => (OnButtons.TryGetValue(name, out var on), model) switch
     {
-        (false, _) => Capital(name), (_, "xbox") => on.Xbox, (_, "switch2") => on.Nintendo, (_, "dualshock4") when name == "select" => "Share", _ => on.Sony,
+        (false, _) => Capital(name), (_, "xbox") => on.Xbox, (_, "switch2") => on.Nintendo,
+        (_, "dualshock4") when name == "select" => "Share",
+        (_, "" or "dualshock4" or "dualsense") => on.Sony,
+        _ => name switch
+        {
+            "cross" => "Bottom face", "circle" => "Right face", "square" => "Left face", "triangle" => "Top face", _ => on.Sony,
+        },
     }));
 
     public static string Capital(string word) => char.ToUpperInvariant(word[0]) + word[1..];

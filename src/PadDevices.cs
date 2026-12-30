@@ -44,7 +44,7 @@ static class PadDevices
     static IEnumerable<string> Down(uint bits, string[] names) =>
         names.Where((name, i) => name != "" && (bits & (1u << i)) != 0);
 
-    public static Controller XboxPad(uint i, State state) => new($"xbox:{i}", "Xbox controller", "xbox", "", "",
+    public static Controller XboxPad(uint i, State state) => new($"xbox:{i}", "Xbox controller", "xbox", "other", "",
         [.. Down(state.Buttons, Xbox)], [(state.X + 32768) >> 8, (32767 - state.Y) >> 8],
         [(state.RX + 32768) >> 8, (32767 - state.RY) >> 8], state.LeftTrigger, state.RightTrigger);
 
@@ -71,7 +71,7 @@ static class PadDevices
                     }
             }
             catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException) { xinput = false; }
-        if (pads.Count > 0) return [.. pads]; // avoid a second copy when Steam is translating
+        bool hasXInput = pads.Count > 0;
         if (discover)
         {
             others.Clear();
@@ -83,6 +83,8 @@ static class PadDevices
         }
         foreach (var (i, caps) in others)
         {
+            // Keep the native Pro report alongside XInput. Only it can distinguish a translation by letter.
+            if (hasXInput && caps is not (0x057e, 0x2009 or 0x2069)) continue;
             var joy = new JoyInfo { Size = (uint)Marshal.SizeOf<JoyInfo>(), Flags = 0xff }; // JOY_RETURNALL
             if (joyGetPosEx(i, ref joy) != 0) continue;
             string model = caps.Vendor == 0x054c ? "dualshock4" : "switch2";

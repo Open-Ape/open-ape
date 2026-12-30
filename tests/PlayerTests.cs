@@ -87,6 +87,50 @@ public sealed partial class ModPageTests
     }
 
     [TestMethod]
+    [DataRow("switch2", "B", "A")]
+    [DataRow("xbox", "A", "B")]
+    [DataRow("dualsense", "Cross", "Circle")]
+    [DataRow("dualshock4", "Cross", "Circle")]
+    [DataRow("other", "Bottom face", "Right face")]
+    public void BottomSelectsAndRightCancelsOnEveryController(string model, string select, string back)
+    {
+        Install(WithMenu());
+        InWindow(async hand =>
+        {
+            var window = (MainWindow)hand.Window;
+            var pad = new PlayerPad(window, line => PortSays(line, "controllers.json")) { Model = model };
+            await hand.Sees(Ready);
+            await Until(() => window.Pads.Last is not null);
+            await pad.Report();
+            hand.Follow("Settings");
+            hand.Press("Controls…");
+            await Until(() => hand.All<TabControl>().Any());
+            var layout = hand.All<ComboBox>().Single(c => c.AccessibleName == "Button layout");
+            layout.Focus();
+            await pad.Press("cross");
+            Assert.IsTrue(layout.DroppedDown);
+            StringAssert.StartsWith(window.Legend.AccessibleName!, $"{select} Select, {back} Back");
+            await hand.Sees($"Up and Down choose, {select} takes it, {back} leaves it as it was.");
+            Capture(window, $"layout-{model}");
+            await pad.Press("down", "circle");
+            Assert.IsFalse(layout.DroppedDown);
+            Assert.AreEqual("Usual", layout.Text);
+            await pad.Press("cross", "down", "cross");
+            Assert.AreEqual("Like modern games", layout.Text);
+            await pad.Press("circle");
+            await hand.Sees("Controls…");
+        });
+    }
+
+    [TestMethod]
+    public void UnrecognizedControllersNameTheFourPositionsWithoutConfusingTheDPad()
+    {
+        Assert.AreEqual("Bottom face, Right face, Left face, Top face, Right, Left",
+            KeyNames.OfButtons("cross circle square triangle right left", "future_model"));
+        Assert.AreEqual("Cross, Circle, Square, Triangle", KeyNames.OfButtons("cross circle square triangle", ""));
+    }
+
+    [TestMethod]
     public void AControllerCanWaitOutABindingThenClearItWithTwoPresses()
     {
         Install(WithMenu());
@@ -145,17 +189,92 @@ public sealed partial class ModPageTests
     }
 
     [TestMethod]
-    public void SteamCannotAnswerANewQuestionWithTheSameNintendoPress()
+    [DataRow("cross", "circle", -1)]
+    [DataRow("cross", "circle", 0)]
+    [DataRow("cross", "circle", 1)]
+    [DataRow("circle", "cross", -1)]
+    [DataRow("circle", "cross", 0)]
+    [DataRow("circle", "cross", 1)]
+    public void SteamCannotAnswerANewQuestionWithTheSameNintendoPress(string button, string translated, int offset)
     {
         var buttons = new PadButtons();
         var pro = Xbox() with { Id = "pro", Connection = "usb", Model = "switch2" };
         var copy = Xbox() with { Connection = "other" };
-        buttons.Read([pro, copy], 0);
-        var pressed = pro with { Buttons = ["circle"] };
-        Assert.AreEqual("cross", buttons.Read([pressed, copy], 17)?.Action);
-        Assert.IsNull(buttons.Read([pressed, copy with { Buttons = ["cross"] }], 34));
+        var pressed = pro with { Buttons = [button] };
+        var steam = copy with { Buttons = [translated] };
+        Assert.IsNull(buttons.Read([copy, pro], 0));
+        if (offset < 0) Assert.IsNull(buttons.Read([steam, pro], 17));
+        Assert.IsNull(buttons.Repeat(33));
+        var action = buttons.Read([offset > 0 ? copy : steam, pressed], 34);
+        Assert.AreEqual((pro.Id, button), (action?.Pad.Id, action?.Button));
+        Assert.IsNull(buttons.Read([steam, pressed], 51));
+        Assert.IsNull(buttons.Read([copy, pro], 68));
+        Assert.IsNull(buttons.Repeat(200));
     }
 
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void AnEchoOfAHeldButtonOnConnectDoesNotNavigate(bool nativeFirst)
+    {
+        var pro = Xbox() with { Id = "pro", Connection = "usb", Model = "switch2" };
+        var held = pro with { Buttons = ["cross"] };
+        var buttons = new PadButtons();
+        Assert.IsNull(buttons.Read([nativeFirst ? held : pro, nativeFirst ? Xbox() : Xbox(8192)], 0));
+        Assert.IsNull(buttons.Read([held, Xbox(8192)], 17));
+        Assert.IsNull(buttons.Repeat(200));
+        Assert.IsNull(buttons.Read([pro, Xbox()], 217));
+        Assert.AreEqual("cross", buttons.Read([held, Xbox(8192)], 234)?.Button);
+    }
+
+    [TestMethod]
+    public void AnIndependentXboxPressCountsOnceEvenWhenThePortGoesQuiet()
+    {
+        var buttons = new PadButtons();
+        var pro = Xbox() with { Id = "pro", Connection = "usb", Model = "switch2" };
+        var copy = Xbox() with { Connection = "other" };
+        var xbox = copy with { Id = "xbox:2" };
+        var back = xbox with { Buttons = ["circle"] };
+        buttons.Read([pro, copy, xbox], 0);
+        Assert.AreEqual("cross", buttons.Read([pro with { Buttons = ["cross"] }, copy, xbox], 17)?.Button);
+        Assert.IsNull(buttons.Read([pro, copy with { Buttons = ["circle"] }, xbox], 34));
+        Assert.IsNull(buttons.Read([pro, copy, back], 51));
+        var press = buttons.Repeat(120);
+        Assert.AreEqual((xbox.Id, "circle"), (press?.Pad.Id, press?.Button));
+        // Keep holding Back on the independent controller while a new Pro press arrives with a late copy.
+        var held = pro with { Buttons = ["cross"] };
+        Assert.AreEqual(pro.Id, buttons.Read([held, copy, back], 137)?.Pad.Id);
+        Assert.IsNull(buttons.Read([held, copy with { Buttons = ["circle"] }, back], 154));
+        Assert.IsNull(buttons.Repeat(500));
+        buttons.Read([pro, copy, xbox], 510);
+        Assert.IsNull(buttons.Read([pro, copy, xbox with { Buttons = ["cross"] }], 527));
+        Assert.IsNull(buttons.Read([pro, copy, xbox], 544));
+        Assert.AreEqual("cross", buttons.Repeat(600)?.Button, "A short tap counts too.");
+        Assert.IsNull(buttons.Repeat(700));
+        buttons.Reset();
+        buttons.Read([xbox], 800);
+        Assert.AreEqual("circle", buttons.Read([back], 817)?.Button, "Xbox alone needs no delay.");
+    }
+
+    [TestMethod]
+    public void AWaitingXboxPressCannotCarryIntoBindingOrReactivation()
+    {
+        var pro = Xbox() with { Id = "pro", Connection = "usb", Model = "switch2" };
+        var xbox = Xbox() with { Connection = "other" };
+        var held = xbox with { Buttons = ["circle"] };
+        var buttons = new PadButtons();
+        buttons.Read([pro, xbox], 0);
+        Assert.IsNull(buttons.Read([pro, held], 17));
+        Assert.IsNull(buttons.Read([pro, held], 34, "switch2"));
+        Assert.IsNull(buttons.Repeat(120));
+        Assert.AreEqual("circle", buttons.Read([pro with { Buttons = ["circle"] }, held], 137, "switch2")?.Button);
+        buttons.Read([pro, xbox], 200);
+        Assert.IsNull(buttons.Read([pro, held], 217));
+        buttons.Reset();
+        Assert.IsNull(buttons.Repeat(300));
+        Assert.IsNull(buttons.Read([pro, held], 317));
+        Assert.IsNull(buttons.Repeat(500));
+    }
 
     [TestMethod]
     public void ALayoutHearsItsControllerWhenSteamsCopyComesFirst()
@@ -191,13 +310,47 @@ public sealed partial class ModPageTests
     }
 
     [TestMethod]
-    public void TheSwitchProControllerCanSelectWithABeforeInstallation()
+    public void SwitchAndXInputTogetherUsePhysicalButtonsBeforeInstallation()
+    {
+        InWindow(async hand =>
+        {
+            var window = (MainWindow)hand.Window;
+            window.Search.Places = () => [home];
+            await hand.Sees("Choose disc image…");
+            hand.Button("Choose disc image…").Focus();
+            void Poll(ushort xinput, uint winmm)
+            {
+                var pro = Xbox() with
+                {
+                    Id = "joy:0", Model = "switch2", Connection = "",
+                    Buttons = [.. PadDevices.JoyButtons(0x057e, 0x2069, winmm)],
+                };
+                window.Pads.Local = () => [Xbox(xinput), pro];
+                window.Pads.Tick();
+            }
+            Poll(0, 0);
+            Poll(8192, 0);
+            Assert.IsFalse(window.Pads.InUse);
+            Poll(8192, 2);
+            Assert.IsInstanceOfType<FilePage>(window.Current);
+            StringAssert.StartsWith(window.Legend.AccessibleName!, "B Select, A Back");
+            Poll(0, 0);
+            Poll(4096, 0);
+            Assert.IsInstanceOfType<FilePage>(window.Current);
+            Poll(4096, 4);
+            Assert.IsNull(window.Current);
+            Poll(0, 0);
+        });
+    }
+
+    [TestMethod]
+    public void TheSwitchProControllerSelectsWithBBeforeInstallation()
     {
         var buttons = PadDevices.JoyButtons(0x057e, 0x2009, 15).ToArray();
         CollectionAssert.AreEqual(new[] { "cross", "circle", "square", "triangle" }, buttons);
-        var pro = Xbox() with { Model = "switch2" };
-        Assert.AreEqual("cross", new PadPress(buttons[1], pro).Action);
-        Assert.AreEqual("circle", new PadPress(buttons[0], pro).Action);
+        Assert.AreEqual("B, A, Y, X", KeyNames.OfButtons(string.Join(" ", buttons), "switch2"));
+        Assert.AreEqual("cross", PadDevices.JoyButtons(0x057e, 0x2069, 2).Single());
+        Assert.AreEqual("circle", PadDevices.JoyButtons(0x057e, 0x2069, 4).Single());
         Assert.AreEqual("square", PadDevices.JoyButtons(0x054c, 0x2009, 1).Single());
         Assert.AreEqual("square", PadDevices.JoyButtons(0x057e, 0x2006, 1).Single());
     }

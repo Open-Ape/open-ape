@@ -17,7 +17,7 @@ sealed class PicturePage() : OptionsPage("Picture")
             else if (row.Name != "height" && Row(look, row)) inLook.Add(row);
         }
         var usual = TextButton(UsualValues);
-        usual.Click += (_, _) => Save(inLook.Select(s => (s.Section, s.Name, (string?)s.Default)), "The picture is as usual again.");
+        usual.Click += (_, _) => Save(inLook.Select(s => (s.Section, s.Name, (string?)s.Default)), "Picture settings restored.");
         Whole(look, usual);
     }
 
@@ -33,7 +33,7 @@ sealed class PicturePage() : OptionsPage("Picture")
             var now = new Size(int.Parse(Value(width)), int.Parse(Value(height)));
             Offer(box, [.. Sizes(this, now).Select(s => new Item($"{s.Width} {s.Height}", $"{s.Width} × {s.Height}"))], $"{now.Width} {now.Height}");
         });
-        Row(window, "Window size", "It gets wider by itself when you turn on widescreen in the game's own options.", box);
+        Row(window, "Window size", "The window widens automatically when you select widescreen in the game.", box);
     }
 
     /// <summary>

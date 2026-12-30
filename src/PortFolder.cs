@@ -124,7 +124,8 @@ sealed class PortFolder
 
     /// <summary>Unpacks an archive, compares every file with the list, and only then makes it the version in use.</summary>
     /// <param name="promised">The list from the release, if the archive comes from there. The one in the archive has to be the same.</param>
-    public void Install(string archive, Manifest? promised, bool isTest, Progress progress, CancellationToken cancel)
+    /// <param name="unpacked">Called with the staging folder after all writers close and before the files are checked.</param>
+    public void Install(string archive, Manifest? promised, bool isTest, Progress progress, CancellationToken cancel, Action<string>? unpacked = null)
     {
         var manifest = ManifestIn(archive, port);
         if (promised is not null && (manifest.Version != promised.Version || manifest.Program != promised.Program || !manifest.Files.SequenceEqual(promised.Files)))
@@ -137,6 +138,7 @@ sealed class PortFolder
             if (!Files.Delete(NewFolder))
                 throw new Trouble("Windows could not clear an unfinished installation.", $"Close any files open in {NewFolder} and try again.");
             using (var zip = ZipFile.OpenRead(archive)) Unpack(zip, manifest, cancel);
+            unpacked?.Invoke(NewFolder);
             Compare(manifest, cancel);
             if (Current is not null && Current.Version != manifest.Version) BringMods(Current, manifest);
 

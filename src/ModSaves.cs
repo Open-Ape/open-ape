@@ -44,6 +44,37 @@ sealed class ModSaves(string cards)
         return DateTime.TryParseExact(name, Date, CultureInfo.InvariantCulture, DateTimeStyles.None, out var time) ? new(folder, time, isMarked) : null;
     }
 
+    // A player can also pick a copy from another game's log folder.
+    static readonly string[] SessionLogs = [.. Game.All.Select(game => game.Port + ".log")];
+
+    // The port also retires old log sessions and automatic copies, but never copies marked "put back".
+    public static bool SubjectToCleanup(string folder, string? logName = null)
+    {
+        string[] logs = logName is null || SessionLogs.Contains(logName) ? SessionLogs : [.. SessionLogs, logName];
+        bool InCopy(string path)
+        {
+            for (DirectoryInfo? here = new(path); here is not null; here = here.Parent)
+            {
+                // Rotation considers child folders, never the root of a drive or share.
+                if (here.Parent is not null)
+                    foreach (string log in logs)
+                        if (File.Exists(Path.Combine(here.FullName, log))) return true;
+                if (here.Name.EndsWith(" with mods.unfinished", StringComparison.OrdinalIgnoreCase)) return true;
+                if (here.Parent?.Name.EndsWith(" before mods", StringComparison.OrdinalIgnoreCase) == true
+                    && (here.Name.ToLowerInvariant() is "unfinished" or "whole" || CopyIn(here.FullName) is { FromPutBack: false })) return true;
+            }
+            return false;
+        }
+
+        if (InCopy(folder)) return true;
+        for (DirectoryInfo? here = new(folder); here is not null; here = here.Parent)
+        {
+            if (!Files.IsLink(here.FullName) || here.ResolveLinkTarget(true) is not DirectoryInfo target) continue;
+            if (InCopy(Path.GetFullPath(Path.GetRelativePath(here.FullName, folder), target.FullName))) return true;
+        }
+        return false;
+    }
+
     // The port clears up copies whose whole name is a date. What this one holds exists nowhere else, so its name says more.
     string NextCopy()
     {
@@ -68,6 +99,7 @@ sealed class ModSaves(string cards)
         if (Normal == "") return;
         if (Directory.Exists(Apart)) return;
         if (!withCopy) { Directory.CreateDirectory(Apart); return; }
+        CheckRestore();
         Files.Delete(UnfinishedApart);
         try
         {
@@ -97,10 +129,42 @@ sealed class ModSaves(string cards)
         return hadSaves;
     }
 
+    // Never install a linked replacement or delete a work folder
+    // which still holds the target of a live save.
+    public void CheckRestore()
+    {
+        if (Normal == "") return;
+        foreach (string root in new[] { Whole, Normal, Apart })
+        {
+            if (!Check(root, root == Whole)) continue;
+            foreach (string slot in new[] { "card1", "card2" })
+            {
+                string folder = Path.Combine(root, slot);
+                if (!Check(folder, root == Whole)) continue;
+                foreach (var item in new DirectoryInfo(folder).EnumerateFileSystemInfos("*", SearchOption.AllDirectories))
+                    if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw Linked();
+            }
+        }
+
+        static bool Check(string path, bool replacement)
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }
+            if (attributes.HasFlag(FileAttributes.ReparsePoint) &&
+                (replacement || !Directory.Exists(path) || SubjectToCleanup(path))) throw Linked();
+            return attributes.HasFlag(FileAttributes.Directory);
+        }
+
+        static Trouble Linked() => new("The saves contain a link that could be lost when putting them back.",
+            "Keep both copies and move the saves to a separate folder before trying again.");
+    }
+
     /// <summary>Finishes or removes what an interrupted try has left. No game may run: the port makes its copies here, too.</summary>
     public void CleanUp()
     {
         if (Normal == "" || Files.IsLink(Normal) || Files.IsLink(Before)) return;
+        CheckRestore();
         // The launcher was closed when the saves of then were away already.
         Files.Restore(Whole, Normal);
         foreach (var rest in new[] { Whole, Unfinished, UnfinishedApart }) Files.Delete(rest);

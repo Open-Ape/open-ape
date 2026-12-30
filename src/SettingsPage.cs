@@ -5,6 +5,7 @@ sealed class SettingsPage : ScrollingPage
 {
     readonly Game game;
     readonly Port port;
+    readonly ModQuestion question;
     readonly TableLayoutPanel left = Side("Picture and sound"), right = Side("Controls, folders and versions");
     readonly System.Windows.Forms.Timer volumeRests = new() { Interval = 300 };
     readonly List<Action> showAll = [];
@@ -19,9 +20,9 @@ sealed class SettingsPage : ScrollingPage
     CancellationTokenSource asking = new();
     Task<SettingList?> answer = Task.FromResult<SettingList?>(null);
 
-    public SettingsPage(Game game, Port port, Settings settings) : base($"Settings of {game.Name}")
+    public SettingsPage(Game game, Port port, Settings settings, ModQuestion question) : base($"Settings of {game.Name}")
     {
-        (this.game, this.port) = (game, port);
+        (this.game, this.port, this.question) = (game, port, question);
         Keys = new KeysPage(port);
         Regional = new RegionalPage(game, port);
 
@@ -33,7 +34,7 @@ sealed class SettingsPage : ScrollingPage
         Choice("&Window size", "picture", "width", Sizes);
         Choice("&Detail", "picture", "scale", Details);
         Choice("Graphics card", "picture", "card", Cards);
-        Tick(left, "S&how the speed in the title", "picture", "show_speed");
+        Tick(left, "S&how game speed in the title bar", "picture", "show_speed");
         forOthers.AddRange(left.Controls.Cast<Control>().Skip(first));
         Heading(left, "Sound");
         Volume();
@@ -43,9 +44,9 @@ sealed class SettingsPage : ScrollingPage
         Tick(left, "Steady the camera on stage &entry", "game", "steady_intro", installed: true);
         Tick(left, "Shorten pauses in the Space &Station", "game", "quick_station", installed: true);
         Tick(left, "Shorten waits in h&ub and seaside (trial)", "game", "quick_transitions", installed: true);
-        Tick(left, "Lift Kei’s &jacket (trial)", "picture", "kei_jacket", installed: true);
+        Tick(left, "Kei’s &jacket fix", "picture", "kei_jacket", installed: true);
         // The correction knows Kei by the parts of his model, and the Japanese disc has another model of him.
-        var onlyTwo = new Label { Text = "The jacket stays as it is with the Japanese disc.", AutoSize = true, Margin = new Padding(19, 0, 0, 2) };
+        var onlyTwo = new Label { Text = "Keeps his knees and undershirt from poking through in most poses. No change on the Japanese disc.", AutoSize = true, Margin = new Padding(19, 0, 0, 2) };
         Whole(left, onlyTwo);
         showAll.Add(() => onlyTwo.Visible = Installed("picture", "kei_jacket"));
         showAll.Add(() => fixes.Visible = Installed("picture", "kei_jacket") || new[] { "steady_intro", "quick_station", "quick_transitions" }.Any(name => Installed("game", name)));
@@ -309,12 +310,21 @@ sealed class SettingsPage : ScrollingPage
         var path = new PathLabel { Margin = new Padding(0, 6, 0, 6) };
         var button = TextButton(open);
         button.AccessibleName = $"Open the folder of the {text.ToLowerInvariant()}";
+        string ShowFolder()
+        {
+            string folder = where();
+            button.Enabled = folder != "";
+            path.Show(folder == "" ? "Switched off" : folder, onlyName: false);
+            return folder;
+        }
         button.Click += (_, _) => Try(() =>
         {
-            Directory.CreateDirectory(where());  // it is not there before the first start
-            TextLink.Open(this, where());
+            string folder = ShowFolder();
+            if (folder == "") return;
+            Directory.CreateDirectory(folder);  // it is not there before the first start
+            TextLink.Open(this, folder);
         });
-        showAll.Add(() => path.Show(where(), onlyName: false));
+        showAll.Add(() => ShowFolder());
         right.Controls.Add(new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 0, 8, 0) }, 0, right.RowCount);
         right.Controls.Add(path, 1, right.RowCount);
         right.Controls.Add(button, 2, right.RowCount++);
@@ -331,11 +341,29 @@ sealed class SettingsPage : ScrollingPage
         left.Parent!.Enabled = false;
         Message.Text = "Copying your saves and mods…";
         string said;
-        try { said = await port.ModState.ChangeFolderAsync(() => port.TakeFolderAsync(folder)); }
+        try { said = await port.ModState.ChangeFolderAsync(() => ChangeFolder(folder)); }
         catch (Trouble e) { said = $"{e.Message} {e.Advice}"; }
+        catch (OperationCanceledException) when (port.ModState.Closing.IsCancellationRequested) { return; }
         if (IsDisposed) return;
         left.Parent.Enabled = true;
         if (Visible) Appear();  // another folder can have other settings
         SayAtTheEnd(said);
+    }
+
+    async Task<string> ChangeFolder(string folder)
+    {
+        try { return await port.TakeFolderAsync(folder); }
+        catch (ProfilePermissions profile) when (Visible)
+        {
+            const string trust = "&Trust these settings";
+            string text = "These settings let mods run program code when you play, without asking you again.\n"
+                + "That code can read and change your files and use the internet. Only trust these settings if you trust the person who gave you this folder.";
+            if (profile.Cards is not null) text += "\nUse saves only to keep your own settings, mods and permissions.";
+            string[] answers = profile.Cards is null ? [trust] : ["Use &saves only", trust];
+            var answer = await question.Ask(Go, "Trust these settings?", text, answers, code: true);
+            if (answer is null || IsDisposed) return "Your saves and settings stay as they were.";
+            if (answer == 0 && profile.Cards is string cards) return await port.TakeFolderAsync(cards, cardsOnly: true);
+            return await port.TakeFolderAsync(folder, approved: profile);
+        }
     }
 }

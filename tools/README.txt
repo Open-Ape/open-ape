@@ -1,33 +1,43 @@
 OPEN-APE @VERSION@
-The launcher for the PC ports of Ape Escape games
+Windows launcher for Ape Escape 3
 
 
-HOW TO PLAY
+PLAY
 
-  1. Unpack Open-Ape.exe into any folder and start it. Nothing has to be installed.
-     Windows may say that it does not know this program, because it is not signed:
-     "More info", then "Run anyway".
-  2. Choose the image (.iso) of your own disc of the game: the American, the European or the
-     Japanese version. One is enough.
-  3. Press "Get Ape Escape 3", and when it is there, "Play".
+  1. Extract Open-Ape.exe to a folder where you can keep it. Start the program.
+     Windows may warn you about the unsigned executable.
+  2. Click "Choose disc image..." and select an ISO of your own American, European
+     or Japanese PS2 disc. Keep the ISO in place. The game reads it during play.
+  3. Choose "Get Ape Escape 3" to download the port, then "Play".
 
-
-WHERE THINGS ARE
-
-  The port                             %LOCALAPPDATA%\Open-Ape
-  Your saves, mods, settings and logs  Documents\Open-Ape\Ape Escape 3
-
-  To remove everything, delete Open-Ape.exe and these two folders. Your saves and mods are in
-  the second one, and you can choose another place for them in the settings.
+  To update the launcher, close it and replace Open-Ape.exe.
+  To update the port, choose "Get it" when Open-Ape offers a new version.
 
 
-WHAT IT DOES WITHOUT BEING ASKED
+FILES AND SAVES
 
-  When it starts, it asks GitHub for the newest version of the port and of itself. You can
-  switch that off in the settings. It sends nothing else, and nobody counts anything.
+  Default port folder           %LOCALAPPDATA%\Open-Ape
+  Saves, mods, settings, logs    Documents\Open-Ape\Ape Escape 3
+
+  You can change the player folder in Settings. Back it up before removing the game.
+  Deleting Open-Ape.exe leaves your progress in place. Deleting the player folder
+  removes your saves and installed mods.
 
 
-Source, help, and what works so far:  https://github.com/Open-Ape/open-ape
+UPDATE CHECKS
+
+  Open-Ape checks GitHub for newer versions of the launcher and port at startup.
+  To turn off these checks, open Settings > New versions and clear
+  "Ask GitHub at every start".
+
+
+HELP
+
+  https://github.com/Open-Ape/open-ape
+
+  If something goes wrong, include the launcher and port versions, your disc region
+  and the last step you completed. Check attachments for saves and personal paths.
+
 
 Open-Ape is free software under the GNU General Public License 3.0 (LICENSE.txt). The program
 has .NET in it, by Microsoft and others, under their own licenses (NOTICES-dotnet.txt).

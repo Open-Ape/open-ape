@@ -131,7 +131,7 @@ public sealed partial class ComfortTests
             Assert.AreEqual("", file.Get("picture", "card"));
             hand.All<TabControl>().Single().SelectedIndex = 0;
             hand.Press("Back to the usual values");
-            await hand.Sees("The picture is as usual again.");
+            await hand.Sees("Picture settings restored.");
             Assert.AreEqual(("no", false), (file.Get("picture", "slanted"), slopes.Checked));
             Assert.AreEqual(("90", "none"), (file.Get("picture", "brightness"), file.Get("picture", "television")));
             Assert.AreEqual("640", file.Get("picture", "width"), "The window is on another page.");

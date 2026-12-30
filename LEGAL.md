@@ -9,8 +9,8 @@
   copied.
 
 The launcher contains no part of any game. To recognise a disc it holds the name, size and check sum of each known disc
-image, as public disc databases list them, and the check sum of the program on it. It reads the image where it is, changes
-nothing in it and sends nothing of it anywhere.
+image and the check sum of the program on it. It reads the image where it is, changes nothing in it and sends nothing
+of it anywhere.
 
 The port that it downloads is a project of its own. What is in it, and what is not, stands on
 [its legal page](https://github.com/Open-Ape/ae3-port/blob/main/LEGAL.md).

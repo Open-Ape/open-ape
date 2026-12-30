@@ -78,9 +78,9 @@ sealed class GameCard : Card
         main.Click += (_, _) => { if (Port.Versions.Current is null || NeedsNewer) Get(); else Play(); };
         // The window looks at the work, not the other way round: work that calls a window that is just closing would crash.
         clock.Tick += (_, _) => { checking.Value = percent; ShowJob(); };
-        SettingsPage = new SettingsPage(game, port, settings);
-        TestedPage = new TestedPage(game, port);
         ModsPage = new ModsPage(game, port);
+        SettingsPage = new SettingsPage(game, port, settings, ModsPage.Question);
+        TestedPage = new TestedPage(game, port);
         // Laying out a hidden card scrolls the active page back to its focused control. Back refreshes the card anyway.
         Mods.Changed += _ => { if (Visible) RefreshPort(); };
         SettingsPage.Closed += Mods.RefreshAnswer;

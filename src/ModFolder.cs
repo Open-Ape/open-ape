@@ -24,7 +24,9 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
 
     bool IsOfPort(string id) => release?.HasMod(id) ?? Directory.Exists(Path.Combine(included, id));
 
-    public bool CanOpen(Mod mod)
+    public bool CanOpen(Mod mod) => CanOpen(mod, removing: false);
+
+    bool CanOpen(Mod mod, bool removing)
     {
         try
         {
@@ -39,39 +41,107 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
                 if (!mod.ComesWithPort && IsOfPort(name)) return false;
             }
             else if (mod.ComesWithPort || !string.Equals(parent, folder, StringComparison.OrdinalIgnoreCase)) return false;
-            return !ContainsSaves(full) && Directory.Exists(full);
+            CheckSaves([full], slots: removing);
+            return Directory.Exists(full);
         }
+        catch (Trouble) when (!removing) { return false; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return false; }
     }
 
-    public bool CanRemove(Mod mod) => !mod.ComesWithPort && CanOpen(mod)
+    public bool CanRemove(Mod mod) => CanRemove(mod, removing: false);
+
+    bool CanRemove(Mod mod, bool removing) => !mod.ComesWithPort && CanOpen(mod, removing)
         && (Files.IsLink(mod.Folder) || File.Exists(Path.Combine(mod.Folder, "mod.json")));
 
-    bool ContainsSaves(string path)
+    // A move takes the last entry itself, not the target of a mod shortcut. Saves, on the other hand,
+    // need every link on their way to the data. Walk the slots only under the change lock, never for each row.
+    void CheckSaves(string[] changing, bool slots = true, bool restoring = false)
     {
-        if (saves is null) return false;
-        // A move takes the last entry itself, not the target of a mod shortcut. Its parents can be aliases.
-        string physical = Path.Combine(Resolve(Path.GetDirectoryName(path)!), Path.GetFileName(path));
-        foreach (string place in new[] { saves.Normal, saves.Apart, saves.Before })
-            if (Overlap(path, place) || Overlap(physical, Resolve(place))) return true;
-        return false;
+        if (saves is null || saves.Normal == "") return;
+        try
+        {
+            var entries = changing.Select(path => Path.Combine(Follow(Path.GetDirectoryName(path)!), Path.GetFileName(path))).ToArray();
+            var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Protect(saves.Before);
+            Cards(saves.Normal);
+            Cards(saves.Apart);
+            if (!slots) return;
+            Cards(Path.Combine(saves.Before, "whole"));
+            foreach (var copy in saves.Copies()) Cards(copy.Folder);
+
+            void Cards(string root)
+            {
+                string real = Protect(root);
+                if (!slots || !Attributes(real).HasFlag(FileAttributes.Directory)) return;
+                foreach (string slot in new[] { "card1", "card2" })
+                    Inspect(Protect(Path.Combine(real, slot)), 1);
+            }
+
+            void Inspect(string path, int depth)
+            {
+                if (!Attributes(path).HasFlag(FileAttributes.Directory) || !visited.Add(path)) return;
+                if (depth > 16) throw new IOException(); // same limit as FolderCopy
+                foreach (var item in new DirectoryInfo(path).EnumerateFileSystemInfos())
+                    if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) Inspect(Protect(item.FullName), depth + 1);
+                    else if (item is DirectoryInfo) Inspect(item.FullName, depth + 1);
+            }
+
+            string Protect(string path)
+            {
+                string real = Follow(path, Check);
+                Check(real);
+                return real;
+            }
+
+            void Check(string path)
+            {
+                for (int i = 0; i < entries.Length; i++)
+                    if (Overlap(entries[i], path))
+                        throw new Trouble($"Changing {changing[i]} could put your saves out of reach.",
+                            "Move the saves to a separate folder and update any links to them first.");
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            throw new Trouble($"Open-Ape cannot check your saves in {saves.Normal} or the folders beside it.",
+                "Check that the folders and their links can be opened, then try again.", e);
+        }
 
         static bool Overlap(string a, string b)
         {
-            a += Path.DirectorySeparatorChar;
-            b += Path.DirectorySeparatorChar;
+            if (!Path.EndsInDirectorySeparator(a)) a += Path.DirectorySeparatorChar;
+            if (!Path.EndsInDirectorySeparator(b)) b += Path.DirectorySeparatorChar;
             return a.StartsWith(b, StringComparison.OrdinalIgnoreCase) || b.StartsWith(a, StringComparison.OrdinalIgnoreCase);
         }
 
-        static string Resolve(string full)
+        static FileAttributes Attributes(string path)
         {
-            for (var part = new DirectoryInfo(full); part is not null; part = part.Parent)
-                if (Files.IsLink(part.FullName))
+            try { return File.GetAttributes(path); }
+            catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return 0; }
+        }
+
+        string Follow(string path, Action<string>? visit = null)
+        {
+            int left = 32;
+            return Walk(path);
+
+            string Walk(string full)
+            {
+                string here = Path.GetPathRoot(full)!;
+                foreach (string name in full[here.Length..].Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    var target = part.ResolveLinkTarget(true) ?? throw new IOException("The folder link cannot be followed.");
-                    return Path.GetFullPath(Path.GetRelativePath(part.FullName, full), target.FullName);
+                    here = Path.Combine(here, name);
+                    var attributes = Attributes(here);
+                    if (!attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                    if (--left < 0) throw new IOException();
+                    visit?.Invoke(here);
+                    FileSystemInfo link = attributes.HasFlag(FileAttributes.Directory) ? new DirectoryInfo(here) : new FileInfo(here);
+                    here = Walk(link.ResolveLinkTarget(false)?.FullName ?? throw new IOException());
+                    // A slot pointing into an interrupted update can start working again as soon as we put the mod back.
+                    if (!restoring && Attributes(here) == 0) throw new IOException();
                 }
-            return full;
+                return here;
+            }
         }
     }
 
@@ -80,7 +150,6 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
     {
         try
         {
-            if (ContainsSaves(Path.Combine(folder, Changes))) throw new Trouble("The mods and saves share a folder.", "Choose a separate folder for saves.");
             Directory.CreateDirectory(folder);
             using var turn = Files.TakeTurn(Path.Combine(folder, ".install"), "Another window of Open-Ape is changing your mods.", "Try again in a moment.");
             Recover();
@@ -92,15 +161,21 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
 
     void Recover()
     {
-        foreach (var mods in new[] { folder, included })
+        // Restore missing mods first. Check the resulting save paths before removing anything from either work folder.
+        string[] work = [Path.Combine(folder, Changes), Path.Combine(included, Changes)];
+        var ready = new List<string>();
+        foreach (var all in work)
+            if (!Files.IsLink(all) && Directory.Exists(all))
+                foreach (var change in Directory.GetDirectories(all))
+                    if (Files.IsLink(change) || BringBack(change)) ready.Add(change);
+        CheckSaves(work);
+        foreach (var change in ready)
+            if (Files.IsLink(change) || Files.Delete(Path.Combine(change, "old")))
+                Files.Delete(change);  // the completion note goes last
+        foreach (var all in work)
         {
-            string all = Path.Combine(mods, Changes);
             if (Files.IsLink(all)) Directory.Delete(all);
-            if (!Directory.Exists(all)) continue;
-            foreach (var change in Directory.GetDirectories(all))
-                if (Files.IsLink(change) || BringBack(change) && Files.Delete(Path.Combine(change, "old")))
-                    Files.Delete(change);  // the completion note goes last
-            if (!Directory.EnumerateDirectories(all).Any()) Files.Delete(all);
+            else if (Directory.Exists(all) && !Directory.EnumerateDirectories(all).Any()) Files.Delete(all);
         }
     }
 
@@ -111,7 +186,14 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
         if (Files.IsLink(old) || !Directory.Exists(old) || File.Exists(Path.Combine(change, Done))) return true;
         foreach (var previous in Directory.GetDirectories(old))
         {
-            string place = Path.Combine(folder, Path.GetFileName(previous));
+            string name = Path.GetFileName(previous), place = Path.Combine(folder, name);
+            if (!Manifest.IsModId(name) || Files.IsLink(previous) || !File.Exists(Path.Combine(previous, "mod.json"))) return false;
+            if (Path.Exists(place))
+            {
+                if (Files.IsLink(place) || ModInfo.In(place, readSettings: false)?.Id != name) return false;
+                continue;
+            }
+            CheckSaves([previous], restoring: true);
             try { Files.Restore(previous, place); }
             catch (Exception e) when (e is Trouble or IOException or UnauthorizedAccessException) { return false; }  // the next try may do it, and other mods do not have to wait for that
         }
@@ -132,7 +214,7 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
         string change = Path.Combine(folder, Changes, name), unpacked = Path.Combine(change, "unpacked");
         var (mod, code) = ModArchive.Unpack(archive, unpacked, cancel);
         string place = Path.Combine(folder, mod.Id);
-        if (ContainsSaves(place)) throw new Trouble("This folder holds your saves.", "Choose a separate folder for saves.");
+        CheckSaves([place]);
         if (IsOfPort(mod.Id)) throw new Trouble("This one is part of the port already.", "You can choose it in the list.");
         bool isUpdate = Path.Exists(place);
         if (isUpdate)
@@ -177,7 +259,7 @@ sealed class ModFolder(string folder, string included, Manifest? release = null,
     /// <param name="sharedId">Another folder has the same mod, and the entry in the list belongs to that one.</param>
     public void Remove(Mod mod, bool sharedId) => Change(name =>
     {
-        if (!CanRemove(mod))
+        if (!CanRemove(mod, removing: true))
             throw new Trouble("This folder cannot be removed.", "Open the list again.");
         beforeAChange?.Invoke();
         // Beside it, because a mod that lies beside the program can be on another drive than the player's folder.

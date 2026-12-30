@@ -71,11 +71,21 @@ sealed class PortSettings
     };
 
     /// <summary>A folder in the file counts from the folder of the file.</summary>
-    public string FolderIn(string section, string name, string usual) =>
-        Path.GetFullPath(Get(section, name) is { Length: > 0 } value ? value : usual, Folder);
+    public string FolderIn(string section, string name, string usual, bool allowEmpty = false) =>
+        ResolveFolder(section, name, Get(section, name), usual, allowEmpty);
+
+    string ResolveFolder(string section, string name, string? value, string usual, bool allowEmpty)
+    {
+        if (allowEmpty && value == "") return "";
+        try { return Path.GetFullPath(string.IsNullOrEmpty(value) ? usual : value, Folder); }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            throw new Trouble($"The folder name in [{section}] {name} is invalid.", $"Check that line in {FilePath}.", e);
+        }
+    }
 
     // Empty explicitly disables memory cards. Only a missing setting gets the default.
-    public string Cards => Get("game", "cards") switch { "" => "", var value => Path.GetFullPath(value ?? "cards", Folder) };
+    public string Cards => FolderIn("game", "cards", "cards", allowEmpty: true);
 
     public string Mods => Path.TrimEndingDirectorySeparator(FolderIn("mods", "folder", "mods"));
 
@@ -95,6 +105,15 @@ sealed class PortSettings
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Path.GetDirectoryName(file)!); }
     }
 
+    static byte[] ForGame(string text)
+    {
+        var data = Bytes.GetBytes(text);
+        if (data.Length > 1 << 20)
+            throw new Trouble("This change would make the settings too long for the game to read.",
+                "Shorten the settings file to 1 MB or less and try again.");
+        return data;
+    }
+
     public void Set(string section, string name, string value) => SetAll([(section, name, value)]);
 
     /// <summary>Several values in one go: afterwards either all of them stand in the file or none.</summary>
@@ -108,7 +127,7 @@ sealed class PortSettings
             Directory.CreateDirectory(Folder);
             using var turn = Files.TakeTurn(FilePath);
             // Read again under the lock. The game may just have changed other lines.
-            Files.Replace(FilePath, Bytes.GetBytes(Edited(ReadOwn() ?? ReadUsual() ?? "")));
+            Files.Replace(FilePath, ForGame(Edited(ReadOwn() ?? ReadUsual() ?? "")));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { throw Trouble.WithFiles(e, Folder); }
     }
@@ -121,7 +140,7 @@ sealed class PortSettings
         using var turn = Files.TakeTurn(FilePath);
         string? previous = ReadOwn();
         string text = Change(previous ?? ReadUsual() ?? "", "allowed code", mod.Id, mod.CodeSum);
-        Files.Replace(FilePath, Bytes.GetBytes(text));
+        Files.Replace(FilePath, ForGame(text));
         try { writeList(); }
         catch
         {
@@ -132,6 +151,16 @@ sealed class PortSettings
     }
 
     public static bool IsCodeSum(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigitLower);
+
+    // Check the saves and permissions against the same bytes. A later invalid sum cannot revoke an earlier grant.
+    public (string Cards, (string Id, string Sum)[] Permissions) ReadProfile(string? stagedFile = null)
+    {
+        var lines = Lines(Read(stagedFile ?? FilePath, importing: true));
+        string? cards = Find(lines, "game", "cards", null)?.Value ?? Usual("game", "cards");
+        return (ResolveFolder("game", "cards", cards, "cards", allowEmpty: true),
+            [.. lines.Where(line => line.Section == "allowed code" && line.Name != "" && IsCodeSum(line.Value))
+                .GroupBy(line => line.Name).Select(group => (group.Key, group.Last().Value))]);
+    }
 
     /// <summary>The same text with another value. The last line with this name counts, so that one is changed.</summary>
     static string Change(string text, string section, string name, string? value)
@@ -182,10 +211,24 @@ sealed class PortSettings
     string? ReadUsual() => template is null ? null : usual ??= Read(template);
     List<Line> Defaults => defaults ??= Lines(ReadUsual());
 
-    static string? Read(string file)
+    static string? Read(string file, bool importing = false)
     {
         byte[] bytes;
-        try { bytes = Files.Patiently(() => File.ReadAllBytes(file)); }
+        try
+        {
+            bytes = Files.Patiently(() =>
+            {
+                if (!importing) return File.ReadAllBytes(file);
+                // The port stops at 1 MiB, even in the middle of a value. Never approve a different reading.
+                using var input = File.OpenRead(file);
+                long size = input.Length;
+                if (size > 1 << 20)
+                    throw new Trouble("This settings file is too large for the game to read in full.", "Choose another folder or shorten the file to 1 MB or less.");
+                var data = new byte[size];
+                input.ReadExactly(data);
+                return data;
+            });
+        }
         catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -226,7 +269,7 @@ sealed class PortSettings
                 continue;
             }
             int from = equal + 1;
-            while (from < stop && whole[from] is ' ' or '\t') from++;
+            while (from < stop && whole[from] is ' ' or '\t' or '\r') from++;
             string value = whole[from..Math.Max(from, stop)], after = whole[Math.Max(from, stop)..];
             // Windows copies paths with quotes around them. What follows the second one is a note.
             if (mayBeText && value.StartsWith('"') && value.IndexOf('"', 1) is > 0 and var second)

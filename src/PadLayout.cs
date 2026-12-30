@@ -138,6 +138,7 @@ sealed class PadFrame : Control
 sealed class PadLegend : Control
 {
     string model = "", extra = "";
+    string selectButton = "", backButton = "";
     bool back, assigning;
 
     public PadLegend()
@@ -152,8 +153,9 @@ sealed class PadLegend : Control
     {
         if (model == device && extra == more && back == showBack && assigning == waiting) return;
         (model, extra, back, assigning) = (device, more, showBack, waiting);
-        bool letters = model is "xbox" or "switch2";
-        AccessibleName = assigning ? extra : (letters ? "A Select" : "Cross Select") + (back ? letters ? ", B Back" : ", Circle Back" : "") + " " + extra;
+        selectButton = KeyNames.OfButtons("cross", model);
+        backButton = KeyNames.OfButtons("circle", model);
+        AccessibleName = assigning ? extra : $"{selectButton} Select" + (back ? $", {backButton} Back" : "") + " " + extra;
         Invalidate();
     }
 
@@ -175,28 +177,49 @@ sealed class PadLegend : Control
         int x = Math.Max(0, (Width - basic - more) / 2);
         using var ink = new SolidBrush(ForeColor);
         using var pen = new Pen(BackColor, 2);
-        Button(true, "Select", yes);
-        if (back) Button(false, "Back", no);
+        Button(selectButton, "Select", yes);
+        if (back) Button(backButton, "Back", no);
         if (more != 0) TextRenderer.DrawText(g, extra, Font, new Rectangle(x, 0, more - gap, Height), ForeColor, centered);
 
-        void Button(bool select, string word, int width)
+        void Button(string symbol, string word, int width)
         {
             var box = new Rectangle(x, (Height - diameter) / 2, diameter, diameter);
+            if (symbol is "Bottom face" or "Right face")
+            {
+                // No known lettering. Fill just the button to press in a group of four.
+                using var outline = new Pen(ForeColor, Math.Max(1, diameter / 20f));
+                float step = diameter / 3f, size = diameter / 4f;
+                Dot(0, -1, false);
+                Dot(-1, 0, false);
+                Dot(0, 1, symbol == "Bottom face");
+                Dot(1, 0, symbol == "Right face");
+                void Dot(int dx, int dy, bool filled)
+                {
+                    var dot = new RectangleF(x + (diameter - size) / 2 + dx * step, (Height - size) / 2 + dy * step, size, size);
+                    if (filled) g.FillEllipse(ink, dot);
+                    g.DrawEllipse(outline, dot);
+                }
+            }
+            else Badge(symbol, box);
+            x += diameter + 6;
+            TextRenderer.DrawText(g, word, Font, new Rectangle(x, 0, width, Height), ForeColor, centered);
+            x += width + gap;
+        }
+
+        void Badge(string symbol, Rectangle box)
+        {
             g.FillEllipse(ink, box);
-            if (model is "xbox" or "switch2") TextRenderer.DrawText(g, select ? "A" : "B", Font, box, BackColor, centered);
+            if (symbol is not ("Cross" or "Circle")) TextRenderer.DrawText(g, symbol, Font, box, BackColor, centered);
             else
             {
                 box.Inflate(-diameter / 4, -diameter / 4);
-                if (!select) g.DrawEllipse(pen, box);
+                if (symbol == "Circle") g.DrawEllipse(pen, box);
                 else
                 {
                     g.DrawLine(pen, box.Left, box.Top, box.Right, box.Bottom);
                     g.DrawLine(pen, box.Left, box.Bottom, box.Right, box.Top);
                 }
             }
-            x += diameter + 6;
-            TextRenderer.DrawText(g, word, Font, new Rectangle(x, 0, width, Height), ForeColor, centered);
-            x += width + gap;
         }
     }
 }

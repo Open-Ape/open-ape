@@ -6,6 +6,11 @@ namespace OpenApe;
 /// <summary>A controller as the port sees it: what is pressed, and where the sticks and triggers are, before any setting changes that.</summary>
 sealed record Controller(string Id, string Name, string Model, string Connection, string SameAs, string[] Buttons, int[] Left, int[] Right, byte L2, byte R2)
 {
+    // Optional on the live feed. These times share the port's clock, not the launcher's.
+    public long? CrossDownMs { get; init; }
+    public long? CircleDownMs { get; init; }
+    public bool Steam { get; init; }
+
     // The name comes from the device itself, so it can be anything.
     public string Kind => string.Concat(Name.Where(c => !char.IsControl(c))).Trim() is { Length: > 0 } name ? name : "Controller";
 

@@ -13,6 +13,8 @@ sealed record Setting(string Section, string Name, string Label, string Sentence
     {
         switch (Kind)
         {
+            // See farther has two labels, but the port still reads it as a flag.
+            case "choice" when Section == "picture" && Name == "see_farther" && Choices is ["no", "yes"]:
             case "tick":
                 var tick = PortSettings.Word(value);
                 return tick is "yes" or "no" ? tick : null;

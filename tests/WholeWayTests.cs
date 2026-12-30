@@ -61,7 +61,7 @@ public sealed class WholeWayTests
         {
             await hand.Sees("Choose the .iso file made from your own Example disc.");
             hand.Drop(DiscPath);
-            await hand.Sees("This is the American version with Japanese voices, and the copy is complete.");
+            await hand.Sees("This is the American version with Japanese voices, and the copy is complete.", "Get Example (1 MB)");
             hand.Press("Get Example (1 MB)");
             await hand.Sees("Ready to play.");
             hand.Press("Play");
@@ -356,12 +356,19 @@ public sealed class WholeWayTests
             hand.Press("Get Example (1 MB)");
             await hand.Sees("Ready to play.");
             hand.Follow("Settings");
-            await hand.Sees("Game fixes", "The jacket stays as it is with the Japanese disc.");
+            await hand.Sees("Game fixes", "Keeps his knees and undershirt from poking through in most poses. No change on the Japanese disc.");
+            var jacket = hand.All<CheckBox>().Single(c => c.Text == "Kei’s &jacket fix");
+            Assert.IsTrue(jacket.UseMnemonic);
+            var note = hand.All<Label>().Single(c => c.Text.StartsWith("Keeps his knees", StringComparison.Ordinal));
+            var page = hand.All<ScrollableControl>().First(c => c.AutoScroll && c.Contains(jacket));
+            page.ScrollControlIntoView(note);
+            Assert.IsFalse(page.HorizontalScroll.Visible);
+            hand.Capture("OPEN_APE_PICTURES", $"Jacket-{version}");
             var settings = new PortSettings(Path.Combine(Player, TinyPort.SettingsName), null);
             foreach (var (text, section, name) in new[]
             {
                 ("Steady the camera on stage entry", "game", "steady_intro"), ("Shorten pauses in the Space Station", "game", "quick_station"),
-                ("Shorten waits in hub and seaside (trial)", "game", "quick_transitions"), ("Lift Kei’s jacket (trial)", "picture", "kei_jacket"),
+                ("Shorten waits in hub and seaside (trial)", "game", "quick_transitions"), ("Kei’s jacket fix", "picture", "kei_jacket"),
             })
             {
                 hand.Tick(text);
@@ -369,7 +376,7 @@ public sealed class WholeWayTests
             }
             hand.Press("Back");
             hand.Follow("Settings");
-            hand.Tick("Lift Kei’s jacket (trial)");
+            hand.Tick("Kei’s jacket fix");
             Assert.AreEqual("no", settings.Get("picture", "kei_jacket"));
             Assert.AreEqual("yes", settings.Get("game", "steady_intro"));
 
@@ -633,6 +640,28 @@ public sealed class WholeWayTests
         }, DiscPath);
         Assert.AreEqual(Changed(("volume = 80", "volume = 30"), ("mute = no", "mute = yes"), ("width = 960", "width = 640"), ("height = 720", "height = 480"), ("scale = auto", "scale = 2"),
             ("in_background = no", "in_background = yes"), ("cross = K", "cross = L"), ("circle = L", "circle = "), ("l3 = C", "l3 = ")), File.ReadAllText(file));
+    }
+
+    [TestMethod]
+    public void DisabledCardsHaveNoFolderToOpen()
+    {
+        server.Publish(new TinyPort("0.1.4"));
+        InWindow(async hand =>
+        {
+            ((MainWindow)hand.Window).Launch = (_, _) => Assert.Fail("No folder should open.");
+            await hand.Sees("Version 0.1.4 of 23 December 2026, a test version.");
+            hand.Press("Get Example (1 MB)");
+            await hand.Sees("Ready to play.");
+            hand.Follow("Settings");
+            var open = hand.All<Button>().Single(b => b.AccessibleName == "Open the folder of the saves");
+            Assert.IsTrue(open.Enabled);
+            hand.Card.Port.PlayerSettings.Set("game", "cards", "");
+            open.PerformClick();  // the setting changed after the page opened
+            hand.Card.SettingsPage.LookAgain();
+            Assert.IsFalse(open.Enabled);
+            Assert.IsTrue(hand.All<Button>().Single(b => b.AccessibleName == "Open the folder of the logs").Enabled);
+            Assert.IsFalse(Directory.Exists(Path.Combine(Player, "cards")));
+        }, DiscPath);
     }
 
     [TestMethod]

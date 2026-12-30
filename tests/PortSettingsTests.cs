@@ -32,6 +32,40 @@ public sealed class PortSettingsTests
     }
 
     [TestMethod]
+    [DataRow("yes", "yes")]
+    [DataRow("On", "yes")]
+    [DataRow("TRUE", "yes")]
+    [DataRow("1", "yes")]
+    [DataRow("no", "no")]
+    [DataRow("OFF", "no")]
+    [DataRow("False", "no")]
+    [DataRow("0", "no")]
+    public void SeeFartherReadsTheLastValidFlag(string written, string expected)
+    {
+        var row = new Setting("picture", "see_farther", "See farther", "", "choice", "no",
+            Choices: ["no", "yes"], ChoiceLabels: ["Original (PS2)", "Full detail"]);
+        var list = new SettingList([], [], [row]);
+        string previous = expected == "yes" ? "no" : "yes";
+        string text = $"[Picture]\nsee_farther = {previous}\nSEE_FARTHER = {written} ; mine\nsee_farther = 01 # invalid\n";
+        var file = Of(text);
+        Assert.AreEqual(expected, list.Value(file.ReadValues(), row));
+        Assert.AreEqual(text, File.ReadAllText(FilePath));
+    }
+
+    [TestMethod]
+    public void SeeFartherLeavesOtherChoicesAlone()
+    {
+        var row = new Setting("picture", "see_farther", "See farther", "", "choice", "no", Choices: ["no", "yes"]);
+        var list = new SettingList([], [], [row]);
+        Assert.IsNull(row.Read("full detail", list));
+        Assert.IsNull(row.Read("01", list));
+        Assert.IsNull((row with { Section = "game" }).Read("on", list));
+        Assert.IsNull((row with { Name = "another" }).Read("1", list));
+        Assert.AreEqual("1", (row with { Name = "scale", Choices = ["1", "2"] }).Read("001", list));
+        Assert.AreEqual("no", list.Value(Of("[picture]\nsee_farther = wrong\n").ReadValues(), row));
+    }
+
+    [TestMethod]
     public void OnlyTheValueOfOneLineChanges()
     {
         Becomes("; mine\r\n[sound]\r\nvolume = 80 ; 0 to 100\r\nbass = 3\r\n\r\n[video]\r\nhello\r\n", "sound", "volume", "35",
@@ -88,6 +122,17 @@ public sealed class PortSettingsTests
         Becomes("[game]\ncards = cards\n", "game", "cards", @"D:\Übung; #1\サル", "[game]\ncards = D:\\Übung; #1\\サル\n");
         // A note behind a text is only one if the text is in quotes.
         Becomes("[game]\ncards = \"C:\\a b\" ; the good ones\n", "game", "cards", @"D:\c", "[game]\ncards = \"D:\\c\" ; the good ones\n");
+    }
+
+    [TestMethod]
+    public void DamagedFolderNamesReportTheSettingAndLeaveTheFileAlone()
+    {
+        const string text = "[game]\ncards = a\0b\n[log]\nfolder = c\0d\n[mods]\nfolder = e\0f\n";
+        var settings = Of(text);
+        StringAssert.Contains(Assert.ThrowsExactly<Trouble>(() => _ = settings.Cards).Message, "[game] cards");
+        StringAssert.Contains(Assert.ThrowsExactly<Trouble>(() => _ = settings.Logs).Message, "[log] folder");
+        StringAssert.Contains(Assert.ThrowsExactly<Trouble>(() => _ = settings.Mods).Message, "[mods] folder");
+        Assert.AreEqual(text, File.ReadAllText(FilePath));
     }
 
     [TestMethod]
@@ -214,9 +259,11 @@ public sealed class PortSettingsTests
         foreach (var share in new[] { FileShare.ReadWrite | FileShare.Delete, FileShare.None })
         {
             var reader = new FileStream(FilePath, FileMode.Open, FileAccess.Read, share);
-            var done = Task.Delay(150).ContinueWith(_ => reader.Dispose());
-            settings.Set("sound", "volume", $"{(int)share + 10}");
-            done.Wait();
+            // The reader must close even if the worker pool is busy while the writer retries.
+            var closer = new Thread(() => { Thread.Sleep(150); reader.Dispose(); });
+            closer.Start();
+            try { settings.Set("sound", "volume", $"{(int)share + 10}"); }
+            finally { closer.Join(); }
             Assert.AreEqual($"{(int)share + 10}", settings.Get("sound", "volume"));
         }
     }

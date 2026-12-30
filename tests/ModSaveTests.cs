@@ -120,6 +120,36 @@ public sealed class ModSaveTests
     }
 
     [TestMethod]
+    [DataRow("")]
+    [DataRow("card1")]
+    [DataRow("card2")]
+    [DataRow(@"card1\SAVE")]
+    [DataRow(@"card2\SAVE")]
+    public async Task ALinkedReplacementCannotBecomeTheNormalSaves(string slot)
+    {
+        var port = NewPort();
+        string original = port.PlayerFolder, next = Directory.CreateDirectory(Path.Combine(home, "next")).FullName;
+        var saves = new ModSaves(Path.Combine(next, "progress"));
+        File.WriteAllText(Path.Combine(next, port.SettingsName), "[game]\ncards = progress\n");
+        string whole = Path.Combine(saves.Before, "whole"), temporary = saves.Apart + ".unfinished";
+        string link = slot == "" ? whole : Path.Combine(whole, slot);
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        Save(temporary, "only copy");
+        ModFolderTests.Link(link, slot == "" ? temporary : Path.Combine(temporary, "card1"));
+        try
+        {
+            await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
+            Assert.AreEqual(original, port.PlayerFolder);
+            Assert.Throws<Trouble>(saves.CleanUp);
+            Assert.Throws<Trouble>(() => saves.Begin(true));
+            Assert.IsFalse(Path.Exists(saves.Normal));
+            Assert.IsTrue(Files.IsLink(link));
+            Assert.AreEqual("only copy", Saved(temporary));
+        }
+        finally { Directory.Delete(link); }
+    }
+
+    [TestMethod]
     public void AnExchangeThatWasInterruptedIsFinishedOrUndone()
     {
         var saves = new ModSaves(Cards);
@@ -189,6 +219,7 @@ public sealed class ModSaveTests
         saves.PutBack(saves.Copies().Single().Folder);
         Assert.AreEqual("2039-06-01 12-00-01 put back", Path.GetFileName(saves.Copies()[0].Folder));
         Assert.IsTrue(saves.Copies()[0].FromPutBack);
+        Assert.IsFalse(ModSaves.SubjectToCleanup(saves.Copies()[0].Folder));
         Assert.AreEqual("now", Saved(saves.Copies()[0].Folder));
         Directory.Delete(Cards, true);
         Assert.IsFalse(saves.PutBack(saves.Copies()[0].Folder), "there were no saves to put away");
@@ -305,6 +336,175 @@ public sealed class ModSaveTests
     }
 
     [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task ChoosingAParentNeverClearsTheCardsInUse(bool throughLink)
+    {
+        var port = NewPort();
+        string next = Path.Combine(home, "next"), cards = Path.Combine(next, ".open-ape-new", "cards");
+        Save(cards, "recovered");
+        await port.TakeFolderAsync(cards);
+        Assert.AreEqual(cards, port.PlayerSettings.Cards);
+        Save(cards, "new progress");
+        string target = throughLink ? Path.Combine(home, "same place") : next;
+        if (throughLink) ModFolderTests.Link(target, next);
+        try { await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(target)); }
+        finally { if (throughLink) Directory.Delete(target); }
+        Assert.AreEqual("new progress", Saved(cards));
+        Assert.AreEqual(cards, port.PlayerSettings.Cards);
+    }
+
+    [TestMethod]
+    [DataRow(" with mods.unfinished", false)]
+    [DataRow(@" before mods\unfinished", false)]
+    [DataRow(@" before mods\whole", false)]
+    [DataRow(@" before mods\whole", true)]
+    [DataRow(@" before mods\2026-12-28 12-34-56", false)]
+    public async Task CopiesSubjectToCleanupCannotBecomeThePlayersCards(string suffix, bool throughLink)
+    {
+        var port = NewPort();
+        string original = port.PlayerSettings.Cards, temporary = Cards + suffix;
+        Save(Cards, "normal");
+        Save(temporary, "unfinished");
+        string alias = Path.Combine(home, "backup");
+        string target = throughLink ? Path.Combine(alias, "whole", "card1") : temporary;
+        if (throughLink) ModFolderTests.Link(alias, Path.GetDirectoryName(temporary)!);
+        try
+        {
+            var trouble = await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(target));
+            StringAssert.Contains(trouble.Advice, "Copy");
+        }
+        finally { if (throughLink) Directory.Delete(alias); }
+        Assert.AreEqual(original, port.PlayerSettings.Cards);
+        Assert.AreEqual("unfinished", Saved(temporary));
+        Assert.AreEqual("normal", Saved(Cards));
+    }
+
+    [TestMethod]
+    [DataRow("cards", false)]
+    [DataRow("card1", false)]
+    [DataRow("cards", true)]
+    [DataRow("cards/card1", true)]
+    [DataRow("cards/card2", true)]
+    [DataRow("cards with mods/card1", true)]
+    public async Task AFolderCannotAdoptALinkIntoATemporaryCopy(string child, bool profile)
+    {
+        var port = NewPort();
+        string original = port.PlayerSettings.Cards, temporary = Cards + " with mods.unfinished";
+        string folder = Directory.CreateDirectory(Path.Combine(home, "another place")).FullName;
+        if (profile) File.WriteAllText(Path.Combine(folder, port.SettingsName), "[game]\n");
+        string link = Path.GetFullPath(Path.Combine(folder, child));
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        Save(temporary, "unfinished");
+        ModFolderTests.Link(link, child == "cards" ? temporary : Path.Combine(temporary, "card1"));
+        try { await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(folder)); }
+        finally { Directory.Delete(link); }
+        Assert.AreEqual(original, port.PlayerSettings.Cards);
+        Assert.AreEqual("unfinished", Saved(temporary));
+    }
+
+    [TestMethod]
+    public void ALogAtTheVolumeRootCannotMarkTheWholeDriveAsASession()
+    {
+        // Use a name relative to the root so only a probe there can find it, without writing to the root.
+        string log = Path.Combine(home, "loose.log");
+        File.WriteAllText(log, "started");
+        Assert.IsFalse(ModSaves.SubjectToCleanup(Cards, Path.GetRelativePath(Path.GetPathRoot(home)!, log)));
+        // A session right below a log folder still counts, even without a date in its name.
+        Assert.IsTrue(ModSaves.SubjectToCleanup(Cards, "loose.log"));
+    }
+
+    [TestMethod]
+    [DataRow("cards")]
+    [DataRow("slot")]
+    [DataRow("link")]
+    [DataRow("profile")]
+    public async Task ALogCopyCannotBecomeTheLiveSaves(string choice)
+    {
+        var port = NewPort();
+        string original = port.PlayerFolder;
+        string session = Path.Combine(home, "my logs", "2026-12-28 12-34-56");
+        string copy = Path.Combine(session, "cards");
+        Save(copy, "recovered");
+        File.WriteAllText(Path.Combine(session, choice == "link" ? "ae3-port.log" : TinyPort.Name + ".log"), "started");
+        string alias = Path.Combine(home, "linked cards");
+        string profile = Directory.CreateDirectory(Path.Combine(home, "profile")).FullName;
+        File.WriteAllText(Path.Combine(profile, port.SettingsName), $"[game]\ncards = {copy}\n");
+        if (choice == "link") ModFolderTests.Link(alias, copy);
+        string target = choice switch
+        {
+            "slot" => Path.Combine(copy, "card1"), "link" => alias, "profile" => profile, _ => copy,
+        };
+        try { await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(target)); }
+        finally { if (choice == "link") Directory.Delete(alias); }
+        Assert.AreEqual(original, port.PlayerFolder);
+        Assert.IsFalse(File.Exists(port.PlayerSettings.FilePath));
+        Assert.AreEqual("recovered", Saved(copy));
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public async Task AProfileCannotPointBackIntoAnAutomaticBackup(bool interrupted)
+    {
+        var port = NewPort();
+        string original = port.PlayerFolder, next = Path.Combine(home, "next");
+        string copy = Path.Combine(port.PlayerSettings.Cards + " before mods", "2026-12-28 12-34-56");
+        Save(copy, "older");
+        Save(Path.Combine(Path.GetDirectoryName(copy)!, "2026-12-29 12-34-56"), "newer");
+        string place = interrupted ? ReadyTransfer(port, next).Stage : Directory.CreateDirectory(next).FullName;
+        new PortSettings(Path.Combine(place, port.SettingsName), null).Set("game", "cards", Path.GetRelativePath(next, copy));
+        await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
+        Assert.AreEqual(original, port.PlayerFolder);
+        Assert.AreEqual("older", Saved(copy));
+        if (interrupted)
+        {
+            Assert.IsTrue(File.Exists(Path.Combine(place, "ready")));
+            Assert.AreEqual("cards", Saved(Path.Combine(place, "cards")));
+            Assert.IsFalse(File.Exists(Path.Combine(next, port.SettingsName)));
+        }
+    }
+
+    [TestMethod]
+    public async Task DisabledCardsStayOffWhenChoosingAndMovingAProfile()
+    {
+        var port = NewPort();
+        string profile = Directory.CreateDirectory(Path.Combine(home, "profile")).FullName;
+        File.WriteAllText(Path.Combine(profile, port.SettingsName), "[game]\ncards =\n");
+        await port.TakeFolderAsync(profile);
+        Assert.AreEqual("", port.PlayerSettings.Cards);
+        await port.TakeFolderAsync(Path.Combine(home, "moved"));
+        Assert.AreEqual("", port.PlayerSettings.Cards);
+    }
+
+    [TestMethod]
+    public async Task ARecoveredCardKeepsItsProgressAfterSwitchingAway()
+    {
+        var port = NewPort();
+        string next = Path.Combine(home, "next"), cards = Path.Combine(next, ".open-ape-new", "cards");
+        Save(cards, "recovered");
+        await port.TakeFolderAsync(cards);
+        Save(cards, "new progress");
+        Save(Cards, "other");
+        await port.TakeFolderAsync(Cards);
+        string said = await port.TakeFolderAsync(next);
+        Assert.AreEqual("other", Saved(port.PlayerSettings.Cards));
+        string kept = Directory.GetDirectories(next, ".open-ape-new-*").Single();
+        Assert.AreEqual("new progress", Saved(Path.Combine(kept, "cards")));
+        StringAssert.Contains(said, Path.GetFileName(kept));
+    }
+
+    [TestMethod]
+    public async Task AnUnknownFolderIsNotAnInterruptedCopy()
+    {
+        var port = NewPort();
+        string next = Path.Combine(home, "next"), other = Path.Combine(next, ".open-ape-new", "my backup");
+        Save(other, "mine");
+        await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
+        Assert.AreEqual("mine", Saved(other));
+    }
+
+    [TestMethod]
     public async Task AFailedMoveLeavesNothingThatTheNextOneTakesForSaves()
     {
         var port = NewPort();
@@ -330,16 +530,10 @@ public sealed class ModSaveTests
         Assert.AreEqual(Cards, Saved(Cards));
     }
 
-    [TestMethod]
-    [DataRow(1)]
-    [DataRow(2)]
-    [DataRow(3)]
-    [DataRow(4)]
-    [DataRow(5)]
-    public async Task InterruptedTransferFinishesAfterEachRename(int moved)
+    // A completed copy, just before the first rename. Each part still has its transfer marker.
+    static (string Stage, string Stamp, string[] Parts) ReadyTransfer(Port port, string next)
     {
-        var port = NewPort();
-        string next = Path.Combine(home, "next"), stage = Path.Combine(next, ".open-ape-new");
+        string stage = Path.Combine(next, ".open-ape-new");
         string[] parts = ["mods", "cards with mods", "cards before mods", "cards", port.SettingsName];
         string stamp = Guid.NewGuid().ToString("N");
         foreach (string part in parts[..^1])
@@ -352,6 +546,20 @@ public sealed class ModSaveTests
         port.PlayerSettings.Set("sound", "volume", "44");
         File.Copy(port.PlayerSettings.FilePath, Path.Combine(stage, port.SettingsName));
         File.WriteAllLines(Path.Combine(stage, "ready"), [port.PlayerFolder, stamp, .. parts]);
+        return (stage, stamp, parts);
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(2)]
+    [DataRow(3)]
+    [DataRow(4)]
+    [DataRow(5)]
+    public async Task InterruptedTransferFinishesAfterEachRename(int moved)
+    {
+        var port = NewPort();
+        string next = Path.Combine(home, "next");
+        var (stage, stamp, parts) = ReadyTransfer(port, next);
         foreach (string part in parts.Take(moved)) Directory.Move(Path.Combine(stage, part), Path.Combine(next, part));
         await port.TakeFolderAsync(next);
         Assert.AreEqual(next, port.PlayerFolder);
@@ -362,6 +570,88 @@ public sealed class ModSaveTests
             Assert.IsFalse(File.Exists(Path.Combine(next, part, ".open-ape-" + stamp)));
         }
         Assert.IsFalse(Path.Exists(stage));
+    }
+
+    [TestMethod]
+    [DataRow(1)]
+    [DataRow(3)]
+    public async Task ATransferStopsBeforeRestoringALinkToAnUnfinishedCopy(int moved)
+    {
+        var port = NewPort();
+        string original = port.PlayerFolder, next = Path.Combine(home, "next");
+        var (stage, stamp, parts) = ReadyTransfer(port, next);
+        // The normal cards were already put away when this profile was copied.
+        Directory.Delete(Path.Combine(stage, "cards"), true);
+        string ready = Path.Combine(stage, "ready");
+        string[] record = [original, stamp, .. parts.Where(part => part != "cards")];
+        File.WriteAllLines(ready, record);
+        foreach (string part in parts.Take(moved)) Directory.Move(Path.Combine(stage, part), Path.Combine(next, part));
+        string before = Path.Combine(moved == 3 ? next : stage, "cards before mods");
+        string link = Path.Combine(Directory.CreateDirectory(Path.Combine(before, "whole")).FullName, "card1");
+        string temporary = Path.Combine(next, "cards with mods.unfinished");
+        Save(temporary, "only copy");
+        ModFolderTests.Link(link, Path.Combine(temporary, "card1"));
+        try
+        {
+            await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
+            Assert.AreEqual(original, port.PlayerFolder);
+            Assert.AreEqual("cards", Saved(port.PlayerSettings.Cards));
+            Assert.AreEqual("only copy", Saved(temporary));
+            Assert.IsTrue(Files.IsLink(link));
+            Assert.IsTrue(File.Exists(Path.Combine(before, ".open-ape-" + stamp)));
+            Assert.IsTrue(File.Exists(Path.Combine(stage, port.SettingsName)));
+            Assert.IsFalse(Path.Exists(Path.Combine(next, "cards")));
+            CollectionAssert.AreEqual(record, File.ReadAllLines(ready));
+        }
+        finally { Directory.Delete(link); }
+    }
+
+    [TestMethod]
+    public async Task ARecoveredProfileChecksCustomCardsBeforeRenamingTheSettings()
+    {
+        var port = NewPort();
+        string original = port.PlayerFolder, next = Path.Combine(home, "next");
+        var (stage, _, parts) = ReadyTransfer(port, next);
+        foreach (string part in parts[..^1]) Directory.Move(Path.Combine(stage, part), Path.Combine(next, part));
+        string settings = Path.Combine(stage, port.SettingsName);
+        new PortSettings(settings, null).Set("game", "cards", "progress");
+        string before = Directory.CreateDirectory(Path.Combine(next, "progress before mods")).FullName;
+        string link = Path.Combine(before, "whole"), temporary = Path.Combine(next, "progress with mods.unfinished");
+        Save(temporary, "only copy");
+        ModFolderTests.Link(link, temporary);
+        try
+        {
+            // An attempted rename would hit a sharing violation before the conflict could be reported.
+            using var reader = File.OpenRead(settings);
+            var trouble = await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
+            StringAssert.Contains(trouble.Message, "link");
+            Assert.AreEqual(original, port.PlayerFolder);
+            Assert.AreEqual("only copy", Saved(temporary));
+            Assert.IsTrue(File.Exists(Path.Combine(stage, "ready")));
+        }
+        finally { Directory.Delete(link); }
+    }
+
+    [TestMethod]
+    public async Task AnInterruptedTransferCannotBringInNewCodePermissions()
+    {
+        var port = NewPort();
+        string original = port.PlayerFolder, next = Path.Combine(home, "next");
+        var (stage, _, _) = ReadyTransfer(port, next);
+        var staged = new PortSettings(Path.Combine(stage, port.SettingsName), null);
+        string sum = new('b', 64);
+        staged.Set("allowed code", "moon-jump", sum);
+        await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
+        Assert.AreEqual(original, port.PlayerFolder);
+        Assert.IsNull(port.PlayerSettings.Get("allowed code", "moon-jump"));
+        Assert.IsTrue(File.Exists(Path.Combine(stage, "ready")));
+        Assert.AreEqual(sum, staged.Get("allowed code", "moon-jump"));
+
+        // A retry of a move with the player's own permission can still finish.
+        port.PlayerSettings.Set("allowed code", "moon-jump", sum);
+        await port.TakeFolderAsync(next);
+        Assert.AreEqual(next, port.PlayerFolder);
+        Assert.AreEqual(sum, port.PlayerSettings.Get("allowed code", "moon-jump"));
     }
 
     [TestMethod]
@@ -382,22 +672,18 @@ public sealed class ModSaveTests
     public async Task IfOnePartCannotFollowTheOthersGoBack()
     {
         var port = NewPort();
-        string original = port.PlayerFolder, cards = port.PlayerSettings.Cards, next = Path.Combine(home, "next");
-        foreach (string folder in new[] { Path.Combine(original, "mods", "moon-jump"), cards + " with mods", cards }) Save(folder, folder);
-        Task move;
-        FileStream? scanner = null;
-        using (File.Open(Path.Combine(cards, "card1", "save"), FileMode.Open, FileAccess.Read, FileShare.None))  // so that there is time for the other one
-        {
-            move = port.TakeFolderAsync(next);
-            while (scanner is null)
-                try { scanner = File.Open(Path.Combine(next, ".open-ape-new", "cards with mods", "card1", "save"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
-                catch (IOException) { await Task.Delay(5); }
-        }
-        using (scanner) await Assert.ThrowsAsync<Trouble>(() => move);
+        string original = port.PlayerFolder, next = Path.Combine(home, "next");
+        var (stage, _, parts) = ReadyTransfer(port, next);
+        // Prevent the second rename only. The first part has to go back so a retry can finish.
+        using (File.OpenRead(Path.Combine(stage, "cards with mods", "card1", "save")))
+            await Assert.ThrowsAsync<Trouble>(() => port.TakeFolderAsync(next));
         Assert.AreEqual(original, port.PlayerFolder);
         Assert.IsFalse(Path.Exists(Path.Combine(next, "mods")));
+        Assert.AreEqual("mods", Saved(Path.Combine(stage, "mods")));
+        Assert.IsTrue(File.Exists(Path.Combine(stage, "ready")));
         await port.TakeFolderAsync(next);
         Assert.AreEqual(next, port.PlayerFolder);
-        Assert.AreEqual(cards, Saved(Path.Combine(next, "cards")));
+        foreach (string part in parts[..^1]) Assert.AreEqual(part, Saved(Path.Combine(next, part)));
+        Assert.IsFalse(Path.Exists(stage));
     }
 }

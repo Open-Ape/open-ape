@@ -134,7 +134,7 @@ sealed class ControlsPage : OptionsPage
         common.Visible = layout.IsSpecial;
         preset.AccessibleDescription = explanation.Text = (layout.Preset == ButtonLayout.Modern
             ? $"The lower button jumps, and so does {layout.Printed("r1")}. {layout.Printed("r2")} uses the gadget of the lower button. "
-                + "In the game's menus the right button says yes. "
+                + "In the original game's menus, the right button says yes. "
             : "Choose an entry, then press the key or button for it. ") + "The game's hints still show the original buttons.";
     }
 
@@ -247,10 +247,10 @@ sealed class ControlsPage : OptionsPage
             box.AccessibleDescription = sentence.Text = chosen switch
             {
                 "automatic" => row.Sentence,
-                "none" when row.Name != "player1" => "Nobody. Good for a controller that shows up twice.",
-                "none" => "Only the keyboard." + (players.Any(p => p.Key != row && Value(p.Key) == "none") ? "" : " Your controller is player 2 then."),
-                _ when isMissing && connected is not null => "It is not connected. Until it is back, the next controller that you use takes this place.",
-                _ => "Only this controller. While it is not there, any other one works.",
+                "none" when row.Name != "player1" => "No second player. Use this if your controller appears twice.",
+                "none" => "Only the keyboard." + (players.Any(p => p.Key != row && Value(p.Key) == "none") ? "" : " The controller goes to Player 2."),
+                _ when isMissing && connected is not null => "Controller disconnected. The next one you use takes its place until it reconnects.",
+                _ => "Use this controller. If it disconnects, you can use another.",
             };
         }
     });
@@ -295,7 +295,6 @@ sealed class ControlsPage : OptionsPage
 
     public override bool Captures(PadPress press)
     {
-        string button = press.Action;
         var previous = clearing;
         clearing = null;
         if (previous is not null) Message.Text = Hint;
@@ -310,10 +309,10 @@ sealed class ControlsPage : OptionsPage
                     listening.Receive(press.Button);
                 }
             }
-            else if (button == "circle") listening.Stop();
+            else if (press.Button == "circle") listening.Stop();
             return true;
         }
-        if (button == "left" && !press.Stick && FindForm()?.ActiveControl is KeyButton { CanClear: true, Keys.Length: > 0 } key)
+        if (press.Button == "left" && !press.Stick && FindForm()?.ActiveControl is KeyButton { CanClear: true, Keys.Length: > 0 } key)
         {
             if (previous == key) key.Receive("");
             else
@@ -333,7 +332,7 @@ sealed class ControlsPage : OptionsPage
 
     public override void EditHint(string? model)
     {
-        string On(string button) => PadPress.Printed(button, model!);
+        string On(string button) => KeyNames.OfButtons(button, model!);
         Message.Text = model is null ? Hint : $"Up and Down choose, {On("cross")} takes it, {On("circle")} leaves it as it was.";
     }
 

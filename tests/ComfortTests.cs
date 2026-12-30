@@ -159,14 +159,34 @@ public sealed partial class ComfortTests
 
     int sample;
 
-    // Wait for these exact buttons and axes, even if another report was on its way to the page.
-    async Task Arrives(Hand hand, params object[] controllers)
+    Task Arrives(Hand hand, params object[] controllers) => Reports(hand, controllers);
+
+    Task Tap(Hand hand, object pressed, object released) => Reports(hand, [pressed], [released]);
+
+    // Send all edges of a tap in one write. Waiting for the UI between them can turn a tap into a hold.
+    // Wait until the UI receives the exact numbered frame, even if an earlier tap ends with identical controls.
+    async Task Reports(Hand hand, params object[][] frames)
     {
         var input = ((MainWindow)hand.Window).Pads;
-        var before = input.Last;
-        string text = JsonSerializer.Serialize(new { controllers, sample = ++sample });
-        string expected = JsonSerializer.Serialize(ControllerReport.Read(text));
-        Send(text);
-        await Until(() => input.Last is { } now && now != before && JsonSerializer.Serialize(now) == expected);
+        var stream = hand.Card.Port.Pads;
+        var decode = stream.Decode;
+        var lines = frames.Select(controllers => JsonSerializer.Serialize(new { controllers, sample = ++sample })).ToArray();
+        var final = new TaskCompletionSource<Controller[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        stream.Decode = line =>
+        {
+            var pads = decode(line);
+            if (line != lines[^1]) return pads;
+            // Give even an empty array its own identity.
+            var last = (Controller[])pads.Clone();
+            final.TrySetResult(last);
+            return last;
+        };
+        try
+        {
+            Send(string.Join("\n", lines));
+            var expected = await final.Task.WaitAsync(TimeSpan.FromSeconds(8));
+            await Until(() => input.Last == expected);
+        }
+        finally { stream.Decode = decode; }
     }
 }

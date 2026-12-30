@@ -211,7 +211,7 @@ public sealed partial class ModPageTests
         });
     }
 
-    // Another folder gets a copy of everything, with many small saves. Meanwhile the player goes to Mods and switches one off.
+    // The player asks to copy everything, then goes to Mods and switches one off before the copy can finish.
     [TestMethod]
     public void AnEditDuringTransferMatchesTheChosenFolder()
     {
@@ -224,20 +224,29 @@ public sealed partial class ModPageTests
         {
             await hand.Sees("Mods: Moon jump");
             hand.Follow("Settings");
-            using (File.Open(Path.Combine(Player, "cards", "save.bin"), FileMode.Open, FileAccess.Read, FileShare.None))
+            // Keep the real folder choice queued while editing. An exclusive file lock can time out before the window gets its turn.
+            var release = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var previous = hand.Card.Mods.ChangeFolderAsync(() => release.Task);
+            try
             {
                 hand.Card.SettingsPage.TakeFolder(other);
-                await Until(() => File.Exists(Path.Combine(other, ".open-ape-new", "mods", "list.json")));
+                Assert.IsTrue(hand.Card.Mods.Busy);
                 hand.Press("Back");
                 hand.Follow("Mods: Moon jump");
                 hand.All<CheckBox>().First().Focus();
                 hand.Type(Keys.Space);
                 Assert.AreNotEqual(other, hand.Card.Port.PlayerFolder);
             }
-            await hand.Card.Mods.Pending;
+            finally
+            {
+                release.SetResult("");
+                await previous;
+                await hand.Card.Mods.Pending;
+            }
             bool shown = hand.All<CheckBox>().First().Checked;
             bool on = ModList.Read(Path.Combine(other, "mods", "list.json")).IsOn("moon-jump");
             Assert.AreEqual(other, hand.Card.Port.PlayerFolder);
+            Assert.AreEqual("my save", File.ReadAllText(Path.Combine(other, "cards", "save.bin")));
             Assert.IsTrue(on);
             Assert.AreEqual(shown, on, "The change of the player is lost.");
         });

@@ -27,8 +27,7 @@ public sealed partial class ComfortTests
 
             async Task Goes(string press, Func<bool> there)
             {
-                await Arrives(hand, Pad("dualsense:1"));
-                Holds(press);
+                await Tap(hand, Pad("dualsense:1", buttons: [press]), Pad("dualsense:1"));
                 await Until(there);
             }
             await Goes("left", () => hand.Focused == Key(hand, "Cross"));
@@ -90,11 +89,7 @@ public sealed partial class ComfortTests
             const string hint = "Changes apply the next time you play. Press both sticks for one second for the in-game menu.";
             async Task Presses(params string[] buttons)
             {
-                foreach (var button in buttons)
-                {
-                    await Arrives(hand, Xbox(button));
-                    await Arrives(hand, Xbox());
-                }
+                foreach (var button in buttons) await Tap(hand, Xbox(button), Xbox());
             }
             await Open(hand, "Controls", "Players and sticks");
             await hand.Sees("Xbox controller", "Changes apply the next time you play. While you play, F1 opens the menu.");
@@ -118,7 +113,7 @@ public sealed partial class ComfortTests
             await hand.Sees("Xbox controller", hint);
             Assert.IsFalse(File.Exists(FilePath));
             await Presses("cross", "down", "cross");
-            await hand.Sees("Player 1: None now.", "Only the keyboard. Your controller is player 2 then.");
+            await hand.Sees("Player 1: None now.", "Only the keyboard. The controller goes to Player 2.");
             Assert.AreEqual(("none", false), (Own().Get("controllers", "player1"), player.DroppedDown));
 
             // A slider: Up is more, and it is saved when it is taken, not on the way.
@@ -186,7 +181,7 @@ public sealed partial class ComfortTests
             Assert.AreEqual("Usual", hand.Chosen("Button layout"));
             CollectionAssert.AreEqual(new[] { "Usual", "Like modern games" }, Offered(hand, "Button layout"));
             hand.Choose("Button layout", "Like modern games");
-            await hand.Sees("The lower button jumps, and so does R1. R2 uses the gadget of the lower button. In the game's menus the right button says yes. "
+            await hand.Sees("The lower button jumps, and so does R1. R2 uses the gadget of the lower button. In the original game's menus, the right button says yes. "
                 + "The game's hints still show the original buttons.");
             var file = Own();
             Assert.AreEqual(("r2", "cross", "r1"), (file.Get("controller", "cross"), file.Get("controller", "r2"), Binding(hand, "R1").Keys));
@@ -378,13 +373,13 @@ public sealed partial class ComfortTests
             CollectionAssert.AreEqual(new[] { "Automatic", "None", "Café (USB)" }, Offered(hand, "Player 1"), "The same controller is offered only once.");
             await hand.Sees("The keyboard also works for this player.", "Choose a second controller.");
             hand.Choose("Player 1", "None");
-            await hand.Sees("Player 1: None now.", "Only the keyboard. Your controller is player 2 then.", "Choose a second controller.");
+            await hand.Sees("Player 1: None now.", "Only the keyboard. The controller goes to Player 2.", "Choose a second controller.");
             hand.Choose("Player 2", "None");
-            await hand.Sees("Only the keyboard.", "Nobody. Good for a controller that shows up twice.");
+            await hand.Sees("Only the keyboard.", "No second player. Use this if your controller appears twice.");
             hand.Choose("Player 2", "Automatic");
-            await hand.Sees("Only the keyboard. Your controller is player 2 then.", "Choose a second controller.");
+            await hand.Sees("Only the keyboard. The controller goes to Player 2.", "Choose a second controller.");
             hand.Choose("Player 1", "Café (USB)");
-            await hand.Sees("Player 1: Café (USB) now.", "Only this controller. While it is not there, any other one works.");
+            await hand.Sees("Player 1: Café (USB) now.", "Use this controller. If it disconnects, you can use another.");
             hand.Choose("Player 2", "Café (USB)");
             await hand.Sees("The other player has this controller. Choose another one, or change that first.");
             Assert.AreEqual("dualsense:Ä1", file.Get("controllers", "player1"));
@@ -410,14 +405,14 @@ public sealed partial class ComfortTests
 
             Report();
             await hand.Sees("No controller is connected. It appears here as soon as you plug it in or turn it on.",
-                "It is not connected. Until it is back, the next controller that you use takes this place.");
+                "Controller disconnected. The next one you use takes its place until it reconnects.");
             Assert.IsFalse(sticks.Visible);
             Assert.AreEqual("DualSense (not connected)", hand.Chosen("Player 1"));
-            Assert.Contains("It is not connected.", Box(hand, "Player 1").AccessibleDescription!);
+            Assert.Contains("Controller disconnected.", Box(hand, "Player 1").AccessibleDescription!);
             Assert.AreEqual("dualsense:Ä1", file.Get("controllers", "player1"), "It counts again when it is back.");
             Report(Pad("dualsense:Ä1", "Café"), copy);
             await Until(() => hand.Chosen("Player 1") == "Café (USB)");
-            hand.DoesNotSee("It is not connected.");
+            hand.DoesNotSee("Controller disconnected.");
             hand.Press("Back");
             Assert.HasCount(1, Asked, "The same reader remains on Settings.");
         });
@@ -449,6 +444,32 @@ public sealed partial class ComfortTests
     }
 
     [TestMethod]
+    public void AnEarlySteamReportCannotDiscardTheChoiceBeingConfirmed()
+    {
+        Install();
+        object[] Both(string[] pro, string[] copy) =>
+            [Pad("xbox:1", "Xbox controller", "xbox", "other", buttons: copy), Pad("switch2:1", "Pro", "switch2", buttons: pro)];
+        Report(Both([], []));
+        InSettings(async hand =>
+        {
+            await Open(hand, "Controls");
+            await Until(() => Box(hand, "Layout for").Items.Count == 3);
+            var layout = Box(hand, "Button layout");
+            layout.Focus();
+            await Reports(hand, Both(["cross"], ["circle"]), Both([], []));
+            Assert.IsTrue(layout.DroppedDown);
+            await Reports(hand, Both(["down"], ["down"]), Both([], []));
+            Assert.AreEqual("Like modern games", layout.Text);
+            await Reports(hand, Both([], ["circle"]), Both(["cross"], ["circle"]), Both([], []));
+            Assert.IsFalse(layout.DroppedDown);
+            Assert.AreEqual("Like modern games", layout.Text);
+            // A separate Xbox can go back even if no report follows its press.
+            await Arrives(hand, Both([], ["circle"]));
+            await hand.Sees("Controls…");
+        });
+    }
+
+    [TestMethod]
     public void CopyOfAControllerDoesNotPressASecondTime()
     {
         Install();
@@ -459,11 +480,8 @@ public sealed partial class ComfortTests
         {
             await Open(hand, "Controls");
             await Until(() => Box(hand, "Layout for").Items.Count == 3);
-            async Task Presses(string button)
-            {
-                foreach (var (real, copy) in new[] { (true, false), (true, true), (false, true), (false, false) })
-                    await Arrives(hand, Both(real ? [button] : [], copy ? [button] : []));
-            }
+            Task Presses(string button) => Reports(hand,
+                Both([button], []), Both([button], [button]), Both([], [button]), Both([], []));
             var triangle = Binding(hand, "Triangle");
             Press(triangle);
             await Presses("circle");
@@ -474,8 +492,8 @@ public sealed partial class ComfortTests
             await Presses("up");
             Assert.AreEqual(Binding(hand, "Square"), hand.Focused, "It moves up one row.");
             // A press of its own counts.
-            Report(Both([], ["up"]));
-            await Until(() => hand.Focused == Binding(hand, "Circle"));
+            await Reports(hand, Both([], ["up"]), Both([], []));
+            Assert.AreEqual(Binding(hand, "Circle"), hand.Focused);
         });
     }
 
@@ -491,7 +509,7 @@ public sealed partial class ComfortTests
             await Until(() => Binding(hand, "Cross").Text == "A");
             Assert.AreEqual(("Cross, controller: A", "LT", "Up"), (Binding(hand, "Cross").AccessibleName, Binding(hand, "L2").Text, Binding(hand, "Up").Text));
             hand.Choose("Button layout", "Like modern games");
-            await hand.Sees("The lower button jumps, and so does RB. RT uses the gadget of the lower button. In the game's menus the right button says yes. "
+            await hand.Sees("The lower button jumps, and so does RB. RT uses the gadget of the lower button. In the original game's menus, the right button says yes. "
                 + "The game's hints still show the original buttons.");
             hand.Choose("Button layout", "Usual");
             hand.Choose("Layout for", "Switch 2 Pro Controller");

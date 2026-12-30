@@ -27,19 +27,21 @@ public sealed class PortFolderTests
         return file;
     }
 
-    PortFolder Install(TinyPort port, Manifest? promised = null, bool isTest = false)
+    PortFolder Install(TinyPort port, Manifest? promised = null, bool isTest = false, string? quarantine = null)
     {
         var versions = Fresh;
-        using (versions.Lock()) versions.Install(Archive(port), promised, isTest, new(), CancellationToken.None);
+        // A scanner removes a file after it was written, before verification. Move also proves the file was there.
+        using (versions.Lock()) versions.Install(Archive(port), promised, isTest, new(), CancellationToken.None,
+            quarantine is null ? null : folder => File.Move(Path.Combine(folder, quarantine), Path.Combine(root, quarantine)));
         return versions;
     }
 
     string[] Folders => [.. Directory.GetDirectories(Folder).Select(f => Path.GetFileName(f)!).Order()];
 
-    Trouble Fails(TinyPort port, string what, Manifest? promised = null)
+    Trouble Fails(TinyPort port, string what, Manifest? promised = null, string? quarantine = null)
     {
         var before = Fresh.Current?.Version;
-        var trouble = Assert.ThrowsExactly<Trouble>(() => Install(port, promised));
+        var trouble = Assert.ThrowsExactly<Trouble>(() => Install(port, promised, quarantine: quarantine));
         Assert.AreEqual(what, trouble.Message);
         Assert.AreEqual(before, Fresh.Current?.Version, "the version in use");
         return trouble;
@@ -275,20 +277,8 @@ public sealed class PortFolderTests
     [TestMethod]
     public void VirusScannerTakesTheProgramAway()
     {
-        // Something that deletes the program as soon as it can, as a scanner does.
-        using var stop = new CancellationTokenSource();
-        var victim = Path.Combine(Folder, "new", TinyPort.Program);
-        var scanner = Task.Run(() =>
-        {
-            while (!stop.IsCancellationRequested)
-                try { if (File.Exists(victim)) { File.Delete(victim); return; } } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        });
-        // Large enough that the scanner is done before the files are compared.
-        var port = new TinyPort("0.1.0", more: Enumerable.Range(0, 40).ToDictionary(i => $"data/{i}", _ => new byte[200_000]));
-        var trouble = Fails(port, "example-port.exe is gone again right after it was put in place.");
+        var trouble = Fails(new TinyPort("0.1.0"), "example-port.exe is gone again right after it was put in place.", quarantine: TinyPort.Program);
         StringAssert.StartsWith(trouble.Advice, "A virus scanner has probably taken it away.");
-        stop.Cancel();
-        scanner.Wait();
         // Some refuse to open the file instead of deleting it.
         foreach (int code in new[] { 225, 226 })
             StringAssert.StartsWith(Trouble.WithFiles(new IOException("virus", unchecked((int)0x80070000) | code), root).Advice, "A virus scanner");
@@ -298,18 +288,8 @@ public sealed class PortFolderTests
     public void TheFileForLinuxMayBeGone()
     {
         const string name = TinyPort.Name + "-wine.exe";
-        // Taken away while the file after it is unpacked, which is large enough for that.
-        using var stop = new CancellationTokenSource();
-        var victim = Path.Combine(Folder, "new", name);
-        var scanner = Task.Run(() =>
-        {
-            while (!stop.IsCancellationRequested)
-                try { if (File.Exists(victim)) { File.Delete(victim); return true; } } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-            return false;
-        });
-        var versions = Install(new TinyPort("0.1.0", more: new() { [name] = [1, 2, 3], ["data/large"] = new byte[8_000_000] }));
-        stop.Cancel();
-        Assert.IsTrue(scanner.Result, "the file was there and was taken away");
+        var versions = Install(new TinyPort("0.1.0", more: new() { [name] = [1, 2, 3] }), quarantine: name);
+        CollectionAssert.AreEqual(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(root, name)));
         Assert.IsFalse(File.Exists(Path.Combine(Folder, "0.1.0", name)));
         Assert.IsNull(versions.Missing);
 
@@ -393,7 +373,8 @@ public sealed class PortFolderTests
         Install(new TinyPort("0.1.0"));
         Install(new TinyPort("0.2.0"));
         // The launcher was closed between the two renames.
-        Directory.Move(Path.Combine(Folder, "0.2.0"), Path.Combine(Folder, "old-2"));
+        // Both setup renames can meet a short-lived file lock just like the installer.
+        Files.Move(Path.Combine(Folder, "0.2.0"), Path.Combine(Folder, "old-2"));
         Directory.CreateDirectory(Path.Combine(Folder, "new"));
         var versions = Fresh;
         versions.CleanUp();
@@ -403,7 +384,7 @@ public sealed class PortFolderTests
 
         // Or right after them, when things that somebody has put beside the program had not gone along yet.
         string kept = Path.Combine(Folder, "old"), now = Path.Combine(Folder, "0.2.0"), mod = Path.Combine("mods", "by-hand", "mod.json");
-        Directory.Move(now, kept);
+        Files.Move(now, kept);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(kept, mod))!);
         File.WriteAllText(Path.Combine(kept, mod), "mine");
         File.WriteAllText(Path.Combine(kept, "save"), "hours of work");

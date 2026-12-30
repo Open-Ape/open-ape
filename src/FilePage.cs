@@ -129,7 +129,7 @@ sealed class FilePage : Page
 
     public override bool Captures(PadPress press)
     {
-        if (press.Action != "cross" || !entries.Focused) return false;
+        if (press.Button != "cross" || !entries.Focused) return false;
         Choose();
         return true;
     }

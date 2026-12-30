@@ -377,6 +377,139 @@ public sealed class ModFolderTests
         Directory.Delete(link);
     }
 
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void InstallingAModProtectsCardsInEitherWorkFolder(bool besidePort)
+    {
+        string included = Path.Combine(home, "port", "mods");
+        string cards = Path.Combine(besidePort ? included : Mods, ".new", "cards");
+        string note = Path.Combine(Directory.CreateDirectory(Path.Combine(cards, "card1")).FullName, "note");
+        File.WriteAllText(note, "keep");
+        var folder = new ModFolder(Mods, included, saves: new ModSaves(cards));
+        try { Assert.Throws<Trouble>(() => folder.Install(Zip(Archive))); }
+        finally { Assert.AreEqual("keep", File.ReadAllText(note)); }
+        Assert.IsFalse(Directory.Exists(Path.Combine(Mods, "moon-jump")));
+    }
+
+    [TestMethod]
+    [DataRow("cards/card1", "remove")]
+    [DataRow("cards with mods/card2", "update")]
+    [DataRow("cards/card1/only", "remove")]
+    [DataRow("cards/card2", "cleanup")]
+    [DataRow("cards before mods/2026-12-01 12-00-00/card2", "cleanup")]
+    [DataRow("cards before mods/2026-12-01 12-00-00 put back/card1", "remove")]
+    [DataRow("cards before mods/whole/card1/only", "update")]
+    public void AModChangeCannotDeleteALinkedSave(string entry, string operation)
+    {
+        Folder.Install(Zip(Archive));
+        var mod = Named("moon-jump");
+        var folder = new ModFolder(Mods, Path.Combine(home, "port", "mods"), saves: new ModSaves(Path.Combine(home, "cards")));
+        string link = Path.GetFullPath(Path.Combine(home, entry));
+        Directory.CreateDirectory(Path.GetDirectoryName(link)!);
+        string target = Directory.CreateDirectory(Path.Combine(operation == "cleanup" ? New : mod.Folder, "slot")).FullName;
+        File.WriteAllText(Path.Combine(target, "note"), "keep");
+        Link(link, target);
+        Action change = operation switch
+        {
+            "cleanup" => folder.CleanUp,
+            "update" => () => folder.Install(Zip(Archive, "2.0.0")),
+            _ => () => folder.Remove(mod, false),
+        };
+        try { StringAssert.Contains(Assert.Throws<Trouble>(change).Advice, "saves"); }
+        finally
+        {
+            bool kept = File.Exists(Path.Combine(link, "note")) && File.ReadAllText(Path.Combine(link, "note")) == "keep";
+            Directory.Delete(link);
+            Assert.IsTrue(kept, "The linked save must remain readable.");
+        }
+        Assert.AreEqual("1.0.0", ModInfo.In(mod.Folder)!.Version.ToString());
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void ALinkInsideAModMattersOnlyWhenASaveNeedsIt(bool throughMod)
+    {
+        Folder.Install(Zip(Archive));
+        var mod = Named("moon-jump");
+        string cards = Path.Combine(home, "cards"), slot = Directory.CreateDirectory(Path.Combine(cards, "card1")).FullName;
+        string elsewhere = Path.Combine(home, "elsewhere"), via = Path.Combine(mod.Folder, "via");
+        Directory.CreateDirectory(Path.Combine(elsewhere, "data"));
+        Link(via, elsewhere);
+        Link(Path.Combine(slot, "save"), Path.Combine(throughMod ? via : elsewhere, "data"));
+        string note = Path.Combine(slot, "save", "note");
+        File.WriteAllText(note, "keep");
+        var folder = new ModFolder(Mods, Path.Combine(home, "port", "mods"), saves: new ModSaves(cards));
+        try
+        {
+            if (throughMod) Assert.Throws<Trouble>(() => folder.Remove(mod, false));
+            else folder.Remove(mod, false);
+            Assert.AreEqual("keep", File.ReadAllText(note));
+            Assert.AreEqual(throughMod, Directory.Exists(mod.Folder));
+        }
+        finally
+        {
+            Directory.Delete(Path.Combine(slot, "save"));
+            if (Files.IsLink(via)) Directory.Delete(via);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(false)]
+    [DataRow(true)]
+    public void RestoreReconnectsTheSlotBeforeCheckingWhatCanGo(bool dependsOnRest)
+    {
+        Folder.Install(Zip(Archive));
+        string mod = Named("moon-jump").Folder, cards = Directory.CreateDirectory(Path.Combine(home, "cards")).FullName;
+        string data = Path.Combine(mod, "data"), slot = Path.Combine(cards, "card1");
+        if (dependsOnRest) Link(data, Directory.CreateDirectory(Path.Combine(New, "other", "target")).FullName);
+        else Directory.CreateDirectory(data);
+        Link(slot, data);
+        string note = Path.Combine(slot, "note");
+        File.WriteAllText(note, "keep");
+        string old = Directory.CreateDirectory(Path.Combine(New, "prior", "old")).FullName;
+        Directory.Move(mod, Path.Combine(old, "moon-jump"));
+        Assert.IsFalse(File.Exists(note));
+        var folder = new ModFolder(Mods, Path.Combine(home, "port", "mods"), saves: new ModSaves(cards));
+        try
+        {
+            if (dependsOnRest) Assert.Throws<Trouble>(folder.CleanUp);
+            else folder.CleanUp();
+            Assert.AreEqual("keep", File.ReadAllText(note));
+            Assert.AreEqual("1.0.0", ModInfo.In(mod)!.Version.ToString());
+            Assert.AreEqual(dependsOnRest, Directory.Exists(New));
+        }
+        finally
+        {
+            Directory.Delete(slot);
+            if (Files.IsLink(data)) Directory.Delete(data);
+        }
+    }
+
+    [TestMethod]
+    [DataRow(true)]
+    [DataRow(false)]
+    public void RecoveryLeavesAnOldModWhereItIsIfNeededOrInDoubt(bool slotUsesOld)
+    {
+        Folder.Install(Zip(Archive));
+        string mod = Named("moon-jump").Folder, cards = Directory.CreateDirectory(Path.Combine(home, "cards")).FullName;
+        string old = Directory.CreateDirectory(Path.Combine(New, "prior", "old")).FullName;
+        string previous = Path.Combine(old, "moon-jump"), slot = Path.Combine(cards, "card2");
+        Directory.Move(mod, previous);
+        if (slotUsesOld) Link(slot, previous);
+        else Directory.CreateDirectory(mod);  // neither an absent destination nor a completed replacement
+        var folder = new ModFolder(Mods, Path.Combine(home, "port", "mods"), saves: new ModSaves(cards));
+        try
+        {
+            if (slotUsesOld) Assert.Throws<Trouble>(folder.CleanUp);
+            else folder.CleanUp();
+            Assert.AreEqual("1.0.0", ModInfo.In(slotUsesOld ? slot : previous)!.Version.ToString());
+            Assert.IsNull(ModInfo.In(mod));
+        }
+        finally { if (slotUsesOld) Directory.Delete(slot); }
+    }
+
     // As the port reports it.
     Mod Named(string id, string? folder = null) =>
         ModCheck.Read(File.ReadLines(ModFormatTests.Example("check/good-every-state.txt"))).Mods[6] with { Id = id, Folder = folder ?? Path.Combine(Mods, id) };

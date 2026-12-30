@@ -32,6 +32,17 @@ sealed class PadNavigation : IMessageFilter, IDisposable
     Control Root => (Control?)window.Current ?? window;
     Control? Focus => window.ActiveControl is Control c && c.CanSelect ? c : null;
 
+    // A list can change its selection (or replace the items at the same index) without losing focus.
+    public readonly record struct Target(Control Page, Control? Control, Control? Editor, object? Selection);
+    public Target CurrentTarget => new(Root, Focus, Opened, Focus switch
+    {
+        ListBox list => (list.SelectedIndex, list.SelectedItem),
+        ComboBox box => (box.SelectedIndex, box.SelectedItem, box.DroppedDown),
+        TabControl tabs => tabs.SelectedTab,
+        TrackBar slider => slider.Value,
+        _ => null,
+    });
+
     public void Pause()
     {
         Finish();
@@ -85,7 +96,7 @@ sealed class PadNavigation : IMessageFilter, IDisposable
 
     string Hint(Control focus, bool scrolls)
     {
-        string On(string name) => PadPress.Printed(name, model);
+        string On(string name) => KeyNames.OfButtons(name, model);
         if (window.Current is null) return canPlay ? $"{On("start")}  Play" : "";
         if (focus is KeyButton { Waiting: true } key)
             return key.IsForController ? "Press the button to assign" : $"Press a key or {On("circle")} to cancel";
@@ -107,7 +118,7 @@ sealed class PadNavigation : IMessageFilter, IDisposable
         }
         Refresh();
         if (Focus is not Control focus) return;
-        string action = press.Action;
+        string action = press.Button;
         int step = action is "up" or "left" or "scrollUp" or "l1" ? -1 : 1;
         if (window.Current?.Captures(press) == true)
         {
