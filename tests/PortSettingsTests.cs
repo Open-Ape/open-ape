@@ -252,6 +252,51 @@ public sealed class PortSettingsTests
         Assert.HasCount(1, Directory.GetFiles(Path.GetDirectoryName(FilePath)!), "Something is left beside the file.");
     }
 
+    // The game closes its finished file first and then gives it the name of the settings. If the launcher deletes the finished file by its name just then,
+    // the deletion follows the file, and the settings are gone.
+    [TestMethod]
+    public void TheFileStaysWhenBothWantItsTurn()
+    {
+        Of("[sound]\nvolume = 1\n");
+        using var enough = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        int turns = 0, saved = 0;
+        var launcher = Task.Run(() =>
+        {
+            while (!enough.IsCancellationRequested)
+                try { Files.TakeTurn(FilePath).Dispose(); turns++; }
+                catch (Trouble) { }  // a slow PC may not get a turn in time
+        });
+        while (!launcher.IsCompleted)
+        {
+            Assert.IsTrue(File.Exists(FilePath), $"The settings are gone after the game has saved {saved} times.");
+            try
+            {
+                File.WriteAllText(FilePath + ".saving", "[sound]\nvolume = 2\n");
+                File.Move(FilePath + ".saving", FilePath, overwrite: true);
+                saved++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }  // the launcher has its turn
+        }
+        launcher.GetAwaiter().GetResult();
+        Assert.IsTrue(File.Exists(FilePath));
+        Assert.IsTrue(turns > 0 && saved > 0, $"{turns} turns and {saved} times saved");
+    }
+
+    [TestMethod]
+    public void OnlyOneHasTheTurnInAFolderWithALongNameToo()
+    {
+        string folder = Path.Combine(Path.GetDirectoryName(FilePath)!, new string('a', 140), new string('b', 140));
+        string file = Path.Combine(Directory.CreateDirectory(folder).FullName, "settings.ini");
+        File.WriteAllText(file + ".saving", "half a fi");
+        using (Files.TakeTurn(file))
+        {
+            Assert.ThrowsExactly<Trouble>(() => Files.TakeTurn(file));
+            Assert.Throws<IOException>(() => File.Move(file + ".saving", file));
+        }
+        Assert.IsEmpty(Directory.GetFiles(folder));
+        Assert.Throws<DirectoryNotFoundException>(() => Files.TakeTurn(Path.Combine(folder, "none", "settings.ini")));
+    }
+
     [TestMethod]
     public void SomebodyWhoHasTheFileForAMomentIsNoTrouble()
     {

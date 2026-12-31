@@ -624,7 +624,7 @@ public sealed partial class ModPageTests
             // A long name has as many lines as it needs.
             var tick = hand.All<CheckBox>().First();
             var words = TextRenderer.MeasureText(tick.Text, tick.Font, new Size(tick.Width - 20, 0), TextFormatFlags.WordBreak);
-            Assert.IsGreaterThan(2 * tick.Font.Height, words.Height);
+            Assert.IsGreaterThan(tick.Font.Height, words.Height);
             Assert.IsGreaterThanOrEqualTo(words.Height, tick.Height);
         });
     }

@@ -488,6 +488,9 @@ public sealed partial class ModPageTests
     [DataRow(720, SystemColorMode.Dark)]
     public void PadToModsAndBack(int height, SystemColorMode mode)
     {
+        // Windows makes no window that is larger than the screen, and GitHub's machines have a small one.
+        var largest = SystemInformation.MaxWindowTrackSize;
+        if (largest.Width < 1280 || largest.Height < height) Assert.Inconclusive($"The screen is too small for a window of 1280 x {height}.");
         Install(WithMenu());
         PortSays(Three());
         var game = TinyDisc.Game with { Name = "Ape Escape 3" };

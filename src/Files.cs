@@ -1,3 +1,6 @@
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
 namespace OpenApe;
 
 /// <summary>Shared rules for writing settings, versions, mods and saves on Windows.</summary>
@@ -8,39 +11,50 @@ static class Files
     internal static FileStream TakeTurn(string file, string inUse = "The settings are being saved by another program at the moment.", string advice = "Try again.")
     {
         string path = file + ".saving";
-        // A competing creator can win between the attribute check and CreateNew.
-        // Treat that short race like sharing a lock that is already held.
-        try { return Patiently(Acquire, creatingLock: true); }
-        catch (IOException e) when (IsInUse(e) || Trouble.Code(e) is 80 or 183) { throw new Trouble(inUse, advice, e); }
+        try { return Patiently(Acquire); }
+        catch (IOException e) when (IsInUse(e)) { throw new Trouble(inUse, advice, e); }
 
         FileStream Acquire()
         {
             if (IsLink(path)) throw new Trouble($"The temporary file {path} is a link.",
                 "Move the link out of the folder and try again. Leave the file it points to in place.");
-            // A stale regular file can be left by an interrupted save. Require exclusive access
-            // to its contents and unlink the name itself. Only our newly created file may get
-            // DeleteOnClose, which otherwise follows a file link and deletes its target.
-            if (File.Exists(path))
-                try
-                {
-                    using var stale = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Delete);
-                    File.Delete(path);
-                }
-                catch (FileNotFoundException) { }
-            return new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+            return OpenAlone(path);
         }
     }
+
+    // One handle makes the file or opens what an interrupted save has left, keeps everybody else out, and removes the file when it closes.
+    // Never delete it by its name: the game closes its finished file and then gives it the name of the settings. A deletion that falls
+    // between the two follows the file, and the settings are gone. If a link has just taken the name, the link itself is opened, not its target.
+    static FileStream OpenAlone(string path)
+    {
+        const uint write = 0x40000000, delete = 0x10000, openAlways = 4, linkItself = 0x200000, deleteOnClose = 0x4000000;
+        string full = Path.GetFullPath(path);
+        // Without this mark Windows takes no name of 260 letters or more.
+        if (full.Length >= 260 && !full.StartsWith(@"\\?\")) full = full.StartsWith(@"\\") ? @"\\?\UNC" + full[1..] : @"\\?\" + full;
+        var handle = CreateFileW(full, write | delete, 0, 0, openAlways, linkItself | deleteOnClose, 0);
+        int code = Marshal.GetLastPInvokeError();
+        if (!handle.IsInvalid) return new(handle, FileAccess.Write, 1);
+        string text = $"{Marshal.GetPInvokeErrorMessage(code)} ({path})";
+        throw code switch
+        {
+            3 => new DirectoryNotFoundException(text),
+            5 => new UnauthorizedAccessException(text),
+            _ => new IOException(text, unchecked((int)0x80070000) | code),
+        };
+    }
+
+    [DllImport("kernel32.dll", ExactSpelling = true, SetLastError = true, CharSet = CharSet.Unicode)]
+    static extern SafeFileHandle CreateFileW(string name, uint access, uint share, nint security, uint creation, uint flags, nint template);
 
     internal static bool IsInUse(Exception e) => (e.HResult & 0xFFFF) is 32 or 33;
 
     // Short waits for the game's settings writer. Renaming whole folders and checking new programs can take a scanner longer.
-    internal static T Patiently<T>(Func<T> action, bool installing = false, bool creatingLock = false)
+    internal static T Patiently<T>(Func<T> action, bool installing = false)
     {
         for (int tries = 1; ; tries++)
             try { return action(); }
             catch (Exception e) when (tries < (installing ? 15 : 25) && (e is UnauthorizedAccessException ||
-                (installing ? e is IOException and not (FileNotFoundException or DirectoryNotFoundException) : IsInUse(e)) ||
-                (creatingLock && e is IOException && Trouble.Code(e) is 2 or 80 or 183)))
+                (installing ? e is IOException and not (FileNotFoundException or DirectoryNotFoundException) : IsInUse(e))))
             {
                 Thread.Sleep(installing ? 200 : 20);
             }
@@ -89,7 +103,11 @@ static class Files
         if (Directory.Exists(kept) && !Path.Exists(place)) Move(kept, place);
     }
 
-    public static bool IsLink(string path) => Path.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint);
+    public static bool IsLink(string path)
+    {
+        try { return Path.Exists(path) && File.GetAttributes(path).HasFlag(FileAttributes.ReparsePoint); }
+        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) { return false; }  // it has gone between the two questions
+    }
 
     /// <summary>Whether so much fits on the drive of this folder.</summary>
     public static void CheckSpace(string folder, long bytes)
